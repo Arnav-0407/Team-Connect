@@ -1,10 +1,10 @@
 -- Create users in Authentication > Users and confirm their email addresses.
--- Replace any email below that differs from the one shown in Authentication.
+-- Replace the example email addresses in the SQL Editor with the confirmed addresses for your project.
 with expected (id, email, name, role) as (
   values
-    ('user-arnav', 'admin@gmail.com', 'Admin', 'Workspace Admin'),
-    ('employee-arnav', 'arnavshaw@gmail.com', 'Arnav Shaw', 'Employee'),
-    ('employee-parth', 'parthsinghal@gmail.com', 'Parth Singhal', 'Employee')
+    ('user-arnav', 'admin@example.test', 'Admin', 'Workspace Admin'),
+    ('employee-arnav', 'employee-one@example.test', 'Arnav Shaw', 'Employee'),
+    ('employee-parth', 'employee-two@example.test', 'Parth Singhal', 'Employee')
 ),
 matched as (
   select e.*, u.id as auth_id, u.email_confirmed_at

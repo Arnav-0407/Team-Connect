@@ -25,10 +25,10 @@
     </main>
     <div class="workspace" hidden>
       <nav class="server-bar" aria-label="Project servers">
-        <div class="app-brand">
+        <button id="open-direct-messages" class="app-brand" type="button" aria-label="Direct Messages home">
           <span class="brand-icon" aria-hidden="true">TC</span
           ><strong>TeamConnect</strong>
-        </div>
+        </button>
         <div id="server-list" class="server-list"></div>
         <button
           id="add-server"
@@ -40,27 +40,40 @@
           +
         </button>
       </nav>
-      <aside class="sidebar" id="sidebar" aria-label="Server channels">
+      <aside class="sidebar" id="sidebar" aria-label="Workspace navigation" data-view="channels">
         <header class="workspace-brand">
           <h2 id="server-name"></h2>
         </header>
-        <nav class="channel-navigation" aria-label="Channels" style="visibility: hidden" aria-hidden="true" inert>
-          <div class="section-heading">
-            <h2>TEXT CHANNELS</h2>
-            <button
-              id="add-channel"
-              class="icon-button"
-              type="button"
-              aria-label="Create a channel"
-              title="Create a channel"
-            >
-              +
-            </button>
-          </div>
-          <div id="channel-list"></div>
-        </nav>
+        <div class="sidebar-navigation">
+          <nav id="direct-message-navigation" aria-labelledby="direct-message-label" hidden>
+            <div class="section-heading">
+              <h2 id="direct-message-label">Direct Messages</h2>
+              <button id="add-direct-message" class="icon-button" type="button" aria-label="New direct message" aria-haspopup="dialog" aria-controls="direct-message-dialog">+</button>
+            </div>
+            <div id="direct-message-list"></div>
+          </nav>
+          <nav class="channel-navigation" aria-label="Channels" hidden>
+            <div class="section-heading">
+              <h2>Text Channels</h2>
+              <button
+                id="add-channel"
+                class="icon-button"
+                type="button"
+                aria-label="Create a channel"
+                title="Create a channel"
+              >
+                +
+              </button>
+            </div>
+            <div id="channel-list"></div>
+          </nav>
+        </div>
 
         <div class="profile-area">
+          <button id="profile-trigger" class="user-profile" type="button" aria-expanded="false" aria-controls="profile-menu">
+            <span id="profile-avatar" class="avatar" aria-hidden="true"></span>
+            <strong id="profile-name">Arnav</strong>
+          </button>
           <div class="profile-popups">
             <section id="profile-menu" class="profile-menu" aria-labelledby="profile-menu-title" hidden>
               <h2 id="profile-menu-title">Profile &amp; Settings</h2>
@@ -112,16 +125,27 @@
                     <p id="theme-error" class="message-error" role="alert"></p>
                   </fieldset>
                 </li>
-                <li id="admin-menu-1" hidden><button id="admin-open-1" type="button">Activity Log</button></li>
-                <li id="admin-menu-2" hidden><button id="admin-open-2" type="button">Data &amp; Privacy</button></li>
-                <li id="admin-menu-3" hidden><button id="admin-open-3" type="button">Help Centre</button></li>
+                <li id="admin-menu-1" hidden>
+                  <button id="admin-open-1" type="button">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></svg>
+                    Activity Log
+                  </button>
+                </li>
+                <li id="admin-menu-2" hidden>
+                  <button id="admin-open-2" type="button">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.4 3.1 7.8 7.5 9.5 4.4-1.7 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>
+                    Data &amp; Privacy
+                  </button>
+                </li>
+                <li id="admin-menu-3" hidden>
+                  <button id="admin-open-3" type="button">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.8 2.8 0 0 1 5.5.5c0 1.8-2.8 2.2-2.8 4M12 17h.01"/></svg>
+                    Help Centre
+                  </button>
+                </li>
               </ul>
             </section>
           </div>
-          <button id="profile-trigger" class="user-profile" type="button" aria-expanded="false" aria-controls="profile-menu">
-            <span id="profile-avatar" class="avatar" aria-hidden="true"></span>
-            <strong id="profile-name">Arnav</strong>
-          </button>
         </div>
       </aside>
       <div
@@ -155,6 +179,11 @@
           role="alert"
           hidden
         ></div>
+        <header id="direct-message-home" class="direct-message-home" hidden>
+          <span id="direct-message-avatar" class="avatar" aria-hidden="true" hidden></span>
+          <h1 id="direct-message-heading" tabindex="-1"></h1>
+        </header>
+        <p id="direct-message-empty" class="direct-message-empty" hidden></p>
         <ol
           id="message-list"
           class="message-list"
@@ -202,35 +231,38 @@
       <main id="account-page" class="settings-page" aria-labelledby="profile-settings-title" hidden>
         <div class="settings-panel">
           <header class="settings-heading">
-            <h1 id="profile-settings-title" tabindex="-1">Profile</h1>
+            <h1 id="profile-settings-title" tabindex="-1">Profile Settings</h1>
             <button id="close-profile-settings" class="icon-button" type="button" aria-label="Close account settings">×</button>
           </header>
           <form id="profile-settings-form">
             <div class="account-fields">
-              <div class="account-row">
-                <label for="profile-photo">Profile photo</label>
+              <section class="profile-photo-card" aria-labelledby="profile-photo-title">
+                <h2 id="profile-photo-title">Profile photo</h2>
                 <div class="profile-photo-controls">
                   <span id="account-avatar" class="avatar" aria-hidden="true"></span>
-                  <input id="profile-photo" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="profile-photo-hint" />
-                  <small id="profile-photo-hint">PNG, JPEG or WebP, up to 256 KB.</small>
+                  <input id="profile-photo" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="profile-photo-error" />
+                  <label for="profile-photo" class="button secondary profile-choose-photo">Choose File</label>
+                  <small id="profile-photo-error" class="message-error" role="alert"></small>
                   <button id="remove-profile-photo" class="button secondary" type="button" hidden>Remove photo</button>
                 </div>
-              </div>
-              <div class="account-row">
-                <label for="profile-display-name">Name</label>
-                <input id="profile-display-name" name="name" maxlength="60" autocomplete="name" required />
-              </div>
-              <div class="account-row">
-                <label for="profile-email">Email ID</label>
-                <input id="profile-email" name="email" type="email" maxlength="254" autocomplete="email" />
-              </div>
-              <div class="account-row">
-                <label for="profile-designation">Work Designation</label>
-                <input id="profile-designation" name="designation" maxlength="80" autocomplete="organization-title" />
-              </div>
-              <div class="account-row">
-                <span>Workspace role</span>
-                <span id="account-role"></span>
+              </section>
+              <div class="profile-detail-fields">
+                <div class="account-row">
+                  <label for="profile-display-name">Name</label>
+                  <input id="profile-display-name" name="name" maxlength="60" autocomplete="name" required />
+                </div>
+                <div class="account-row">
+                  <label for="profile-email">Email ID</label>
+                  <input id="profile-email" name="email" type="email" maxlength="254" autocomplete="email" />
+                </div>
+                <div class="account-row">
+                  <label for="profile-designation">Work Designation</label>
+                  <input id="profile-designation" name="designation" maxlength="80" autocomplete="organization-title" placeholder="e.g., software engineer" />
+                </div>
+                <div class="account-row profile-role-row">
+                  <span>Workspace role</span>
+                  <span id="account-role"></span>
+                </div>
               </div>
             </div>
             <p id="profile-settings-error" class="message-error" role="alert"></p>
@@ -239,16 +271,31 @@
               <button id="save-profile" class="button primary" type="submit">Save changes</button>
             </div>
           </form>
-          <p class="settings-note">This demo stores your profile in this browser.</p>
         </div>
       </main>
       <main id="admin-page" class="settings-page" aria-labelledby="admin-title" hidden>
         <div class="settings-panel">
-          <header class="settings-heading"><h1 id="admin-title" tabindex="-1"></h1><button id="admin-close" class="icon-button" aria-label="Close settings">×</button></header>
+          <header class="settings-heading">
+            <h1 id="admin-title" tabindex="-1"></h1>
+            <div class="admin-heading-actions">
+              <button id="manage-activity-logs" class="button secondary" type="button" hidden>Manage Activity List</button>
+              <button id="admin-close" class="icon-button" type="button" aria-label="Close settings">×</button>
+            </div>
+          </header>
           <div id="admin-controls"></div><div id="admin-results"></div><p id="admin-status" role="status"></p>
         </div>
       </main>
     </div>
+    <dialog id="direct-message-dialog" aria-labelledby="direct-message-dialog-title">
+      <div class="dialog-heading">
+        <h2 id="direct-message-dialog-title">New direct message</h2>
+        <button id="close-direct-message" class="icon-button" type="button" aria-label="Close direct message dialog">×</button>
+      </div>
+      <label for="direct-message-search" class="visually-hidden">Search by name or email</label>
+      <input id="direct-message-search" type="search" placeholder="Search by name or email" maxlength="254" autocomplete="off" autofocus />
+      <p id="direct-message-search-status" role="status"></p>
+      <ul id="direct-message-search-results" aria-label="Matching people"></ul>
+    </dialog>
     <dialog id="create-dialog" aria-labelledby="dialog-title">
       <form id="create-form">
         <div class="dialog-heading">
@@ -309,8 +356,14 @@
         <div><dt>Created by</dt><dd id="server-info-creator"></dd></div>
         <div><dt>Created on</dt><dd id="server-info-created"></dd></div>
         <div><dt>Channels</dt><dd id="server-info-channels"></dd></div>
-        <div><dt>Messages</dt><dd id="server-info-messages"></dd></div>
       </dl>
+    </dialog>
+    <dialog id="access-denied-dialog" aria-labelledby="access-denied-title" aria-describedby="access-denied-description">
+      <h2 id="access-denied-title">Access denied</h2>
+      <p id="access-denied-description"></p>
+      <div class="dialog-actions">
+        <button id="close-access-denied" class="button primary" type="button" autofocus>OK</button>
+      </div>
     </dialog>
     <dialog id="edit-message-dialog" aria-labelledby="edit-message-title">
       <form id="edit-message-form">

@@ -86,6 +86,18 @@ end;
 $$;
 insert into team_connect.records (kind, id, data)
   select kind, id, data from team_connect_history_import on conflict (kind, id) do nothing;
+do $$
+begin
+  if to_regclass('team_connect.deleted_servers') is not null then
+    insert into team_connect.deleted_servers (server_id)
+    select distinct e.data->>'serverId' from team_connect_history_import e
+    where e.kind = 'event' and e.data->>'category' = 'Servers' and e.data->>'action' = 'Deleted server'
+      and jsonb_typeof(e.data->'serverId') = 'string'
+      and not exists (select 1 from team_connect.records s where s.kind = 'server' and s.id = e.data->>'serverId')
+    on conflict do nothing;
+  end if;
+end;
+$$;
 update public.team_connect_sync set revision = revision + 1;
 commit;`;
 }

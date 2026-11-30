@@ -17,7 +17,12 @@ let messageSending = false;
 const pendingDrafts = new Map();
 const pendingMessages = new Map();
 let openingSession;
+let selectedDirectMessagePeer = null;
+let directMessageReads = new Map();
+const directMessageDrafts = new Map();
+let sendingDirectMessage = null;
 const PROFILE_KEY = "teamconnect.profile.v1";
+const DIRECT_MESSAGE_READ_KEY = "teamconnect.direct-message-read.v1";
 const PRESENCE_KEY = "teamconnect.presence";
 const APPEARANCE_KEY = "teamconnect.appearance.v1";
 const ADMIN_ID = "user-arnav";
@@ -130,19 +135,40 @@ function removeDefaults(value) {
     }
   }
   value.servers = value.servers.filter((server) => server.name !== "TeamConnect" || server.channels.length);
-  if (!value.servers.some((server) => server.id === value.activeServerId)) {
+  if (value.activeServerId !== null && !value.servers.some((server) => server.id === value.activeServerId)) {
     value.activeServerId = value.servers[0]?.id ?? null;
   }
   value.defaultsRemoved = true;
   return value;
 }
-function validMessages(messages) {
-  return Array.isArray(messages) && messages.every((m) => m &&
+function validMessage(m) {
+  return m &&
     [m.id, m.authorId, m.authorName, m.text, m.createdAt].every((value) => typeof value === "string") &&
-    Number.isFinite(Date.parse(m.createdAt)));
+    Number.isFinite(Date.parse(m.createdAt));
+}
+function validMessages(messages) {
+  return Array.isArray(messages) && messages.every(validMessage);
+}
+function validDirectMessage(message) {
+  return validMessage(message) && typeof message.recipientId === "string" && message.recipientId !== message.authorId;
+}
+function directMessagePeer(message, accountId) {
+  if (message.authorId === accountId) return message.recipientId;
+  if (message.recipientId === accountId) return message.authorId;
+}
+function compareDirectMessageMarkers(a, b) {
+  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id);
+}
+function loadDirectMessageReads(userId) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(scopedKey(DIRECT_MESSAGE_READ_KEY, userId)));
+    return new Map((saved ?? []).filter(([peerId, message]) => typeof peerId === "string" &&
+      typeof message?.id === "string" && Number.isFinite(Date.parse(message.createdAt))));
+  } catch { return new Map(); }
 }
 function validateState(value) {
   if (!value || !validAdminData(value) || value.version !== 1 || !Array.isArray(value.servers)) return false;
+  if (value.directMessages !== undefined && (!Array.isArray(value.directMessages) || !value.directMessages.every(validDirectMessage))) return false;
   const ids = new Set();
   const unique = (value) => {
     if (typeof value !== "string" || !value || ids.has(value)) return false;
@@ -155,11 +181,15 @@ function validateState(value) {
       server.memberIds.every(id => Object.hasOwn(cloudEnabled ? cloudAccounts : demoUsers, id)) && new Set(server.memberIds).size === server.memberIds.length)) &&
     server.channels.every((channel) => channel && unique(channel.id) && typeof channel.name === "string" && channel.name.trim() &&
       (channel.archived === undefined || typeof channel.archived === "boolean") &&
+      (channel.deniedMemberIds === undefined || (Array.isArray(channel.deniedMemberIds) &&
+        new Set(channel.deniedMemberIds).size === channel.deniedMemberIds.length &&
+        channel.deniedMemberIds.every(id => (cloudEnabled ? cloudAccounts : demoUsers)[id]?.role === "Employee"))) &&
       (channel.drafts === undefined || (channel.drafts && typeof channel.drafts === "object" &&
         !Array.isArray(channel.drafts) && Object.values(channel.drafts).every(text => typeof text === "string"))) &&
       typeof channel.draft === "string" && validMessages(channel.messages)) &&
-    (server.channels.length ? server.channels.some((channel) => channel.id === server.activeChannelId) : server.activeChannelId === null)) &&
-    (value.servers.length ? value.servers.some((server) => server.id === value.activeServerId) : value.activeServerId === null);
+    (server.activeChannelId === null ? server.channels.every(channel => channel.locked)
+      : server.channels.some(channel => channel.id === server.activeChannelId))) &&
+    (value.activeServerId === null || value.servers.some((server) => server.id === value.activeServerId));
 }
 function workspaceError(message) {
   $("#workspace-error").textContent = message;
@@ -195,9 +225,18 @@ function canAccess(server) {
   return Boolean(server && currentUser && memberIds(server).includes(currentUser.id));
 }
 function activeServer() {
-  return state.servers.find(server => server.id === state.activeServerId && canAccess(server)) ?? state.servers.find(canAccess);
+  return state.servers.find(server => server.id === state.activeServerId && canAccess(server));
 }
-function activeChannel() { return activeServer()?.channels.find((channel) => channel.id === activeServer().activeChannelId); }
+function canOpenChannel(channel) {
+  return Boolean(channel && currentUser && !channel.locked && !channel.deniedMemberIds?.includes(currentUser.id));
+}
+function activeChannel() {
+  if (selectedDirectMessagePeer) return;
+  const server = activeServer();
+  if (!server) return;
+  return server.channels.find(channel => channel.id === server.activeChannelId && canOpenChannel(channel))
+    ?? server.channels.find(canOpenChannel);
+}
 function updateState(change) {
   if (storageBlocked) return false;
   if (cloudEnabled) return updateCloudState(change);
@@ -230,6 +269,21 @@ function applyCloudSnapshot(snapshot) {
   cloudProfiles = new Map(snapshot.records.filter(record => record.kind === "profile").map(record => [record.id, record.data]));
   cloudRevision = snapshot.revision;
   state = cloudWorkspaceState(snapshot.records, snapshot.account, state);
+  state.deletedServerIds = snapshot.deletedServerIds;
+  const directMessages = Array.isArray(snapshot.directMessages) ? snapshot.directMessages : [];
+  state.directMessages = directMessages.filter(message =>
+    validDirectMessage(message) && directMessagePeer(message, snapshot.account));
+  if (pendingDrafts.size || pendingMessages.size) {
+    const accessible = new Set(state.servers.flatMap(server => server.channels.filter(channel => !channel.locked).map(channel => channel.id)));
+    for (const [id, draft] of pendingDrafts) {
+      if (accessible.has(id)) continue;
+      clearTimeout(draft.timer);
+      pendingDrafts.delete(id);
+    }
+    for (const id of pendingMessages.keys()) {
+      if (!accessible.has(id)) pendingMessages.delete(id);
+    }
+  }
 }
 
 function refreshCloud() {
@@ -245,8 +299,9 @@ function refreshCloud() {
       const snapshot = await cloud.snapshot();
       if (!isCurrent()) return;
       const snapshotAuthId = snapshot.authId ?? snapshot.account;
-      if (snapshotAuthId !== authId) { await openCloudSession({ user: { id: snapshotAuthId } }); return; }
+      if (snapshotAuthId !== authId) { await openCloudSession(null); return; }
       const channelId = activeChannel()?.id;
+      const peerId = selectedDirectMessagePeer?.id;
       const scroll = messageList.scrollTop;
       const atBottom = messageList.scrollHeight - messageList.clientHeight - scroll < 48;
       applyCloudSnapshot(snapshot);
@@ -257,14 +312,10 @@ function refreshCloud() {
       renderPresence();
       renderAppearance();
       render();
-      if (!atBottom && channelId === activeChannel()?.id) messageList.scrollTop = scroll;
+      if (!atBottom && channelId === activeChannel()?.id && peerId === selectedDirectMessagePeer?.id) messageList.scrollTop = scroll;
     } catch (error) {
       if (error.status === 401 && isCurrent()) {
-        const session = await cloud.getSession().catch(() => null);
-        if (isCurrent()) {
-          if (session?.user?.id === authId) await openCloudSession(null);
-          else await openCloudSession(session).catch(() => {});
-        }
+        await openCloudSession(null);
       }
       // A dropped connection is retried by the next subscription event or revision check.
     }
@@ -366,16 +417,21 @@ async function startCloud() {
   try {
     cloud = globalThis.teamConnectTestBackend ?? (supabaseEnabled ? await createSupabaseWorkspace(cloudConfig) : createCloudWorkspace());
     cloud.onAuthChange((event, session) => {
-      if (event === "SIGNED_OUT" || (event === "SIGNED_IN" && session?.user?.id !== cloudAuthId)) {
-        void openCloudSession(session).catch(() => {
-          $("#sign-in-error").textContent = "Could not open Team Connect for this account.";
-        });
+      if (cloudAuthId && (event === "SIGNED_OUT" || (event === "SIGNED_IN" && session?.user?.id !== cloudAuthId))) {
+        void openCloudSession(null);
       }
     });
     window.addEventListener("online", refreshCloud);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshCloud(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      if (selectedDirectMessagePeer && !chat.hidden) {
+        const scroll = messageList.scrollTop;
+        render();
+        messageList.scrollTop = scroll;
+      }
+      refreshCloud();
+    });
     setInterval(() => { if (!document.hidden) refreshCloud(); }, 15000);
-    await openCloudSession(await cloud.getSession());
   } catch {
     $("#sign-in-error").textContent = "Could not connect to Team Connect. Check that the Team Connect server is running and try again.";
   } finally {
@@ -406,14 +462,25 @@ function closeSidebar() {
   sidebar.classList.remove("open");
   menuButton.setAttribute("aria-expanded", "false");
 }
-function renderMessages() {
-  const serverId = activeServer()?.id;
-  const channel = activeChannel();
+function renderMessages(messages, channel) {
   messageList.replaceChildren();
-  if (!channel || !currentUser) return;
+  if (!currentUser || !messages.length) return;
+  const serverId = activeServer()?.id;
   const profiles = new Map(Object.keys(cloudEnabled ? cloudAccounts : demoUsers).map((id) => [id, id === currentUser.id ? currentUser : loadUser(id)]));
-  const messages = [...channel.messages].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  for (const message of messages) {
+  const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "long", year: "numeric" });
+  const order = channel ? (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) : compareDirectMessageMarkers;
+  let previousDay;
+  for (const message of [...messages].sort(order)) {
+    const date = new Date(message.createdAt);
+    const day = dateFormat.format(date);
+    if (day !== previousDay) {
+      const divider = node("li", "message-date-divider");
+      const time = node("time", "", day);
+      time.dateTime = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      divider.append(time);
+      messageList.append(divider);
+      previousDay = day;
+    }
     const own = message.authorId === currentUser.id;
     const item = node("li", `message${own ? " message-own" : ""}`);
     const avatar = node("span", "avatar");
@@ -423,11 +490,11 @@ function renderMessages() {
     avatar.setAttribute("aria-hidden", "true");
     const content = node("div", "message-content");
     const metadata = node("div", "message-meta");
-    const time = node("time", "", new Date(message.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+    const time = node("time", "", date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     time.dateTime = message.createdAt;
     metadata.append(node("strong", "", `${authorName}${own ? " (You)" : ""}`), time);
     if (message.editedAt && !message.removedBy) metadata.append(node("span", "message-edited", "Edited"));
-    if ((own || isAdmin()) && !storageBlocked && !channel.archived && !message.removedBy) {
+    if (channel && (own || isAdmin()) && !storageBlocked && !channel.archived && !message.removedBy) {
       const options = node("button", "icon-button message-options", "⋯");
       options.type = "button";
       options.setAttribute("aria-label", "Message options");
@@ -464,6 +531,7 @@ const profileForm = $("#profile-settings-form");
 const profileError = $("#profile-settings-error");
 const profileStatus = $("#profile-settings-status");
 const photoInput = $("#profile-photo");
+const photoError = $("#profile-photo-error");
 const removePhotoButton = $("#remove-profile-photo");
 const saveProfileButton = $("#save-profile");
 let removePhoto = false;
@@ -570,6 +638,7 @@ accountSettings.addEventListener("click", () => {
   $("#profile-email").value = currentUser.email;
   $("#profile-designation").value = currentUser.designation;
   photoInput.value = "";
+  showPhotoError("");
   removePhoto = false;
   renderPhotoControls();
   profileError.textContent = "";
@@ -656,7 +725,20 @@ function renderPhotoControls() {
   removePhotoButton.hidden = removePhoto || (!currentUser.photo && !photoInput.files.length);
   renderAvatar($("#account-avatar"), currentUser.name, removePhoto ? "" : currentUser.photo);
 }
+function profilePhotoError(file) {
+  if (!file) return "";
+  if (file.size > MAX_PHOTO_SIZE) return `It exceeds the size limit of ${MAX_PHOTO_SIZE / 1024} KB.`;
+  return photoTypes.includes(file.type) ? "" : "Choose a PNG, JPEG or WebP image.";
+}
+function showPhotoError(message) {
+  photoError.textContent = message;
+  if (message) photoInput.setAttribute("aria-invalid", "true");
+  else photoInput.removeAttribute("aria-invalid");
+}
 photoInput.addEventListener("change", () => {
+  const error = profilePhotoError(photoInput.files[0]);
+  showPhotoError(error);
+  if (error) photoInput.value = "";
   if (photoInput.files.length) {
     removePhoto = false;
     profileStatus.textContent = "Save changes to apply your photo.";
@@ -665,6 +747,7 @@ photoInput.addEventListener("change", () => {
 });
 removePhotoButton.addEventListener("click", () => {
   photoInput.value = "";
+  showPhotoError("");
   removePhoto = Boolean(currentUser.photo);
   renderPhotoControls();
   profileError.textContent = "";
@@ -703,8 +786,9 @@ profileForm.addEventListener("submit", async (event) => {
   const file = photoInput.files[0];
   let photo = removePhoto ? "" : user.photo;
   if (file) {
-    if (!photoTypes.includes(file.type) || file.size > MAX_PHOTO_SIZE) {
-      profileError.textContent = "Choose a PNG, JPEG or WebP photo of 256 KB or less.";
+    const error = profilePhotoError(file);
+    if (error) {
+      showPhotoError(error);
       return;
     }
     const fields = profileForm.querySelector(".account-fields");
@@ -713,7 +797,7 @@ profileForm.addEventListener("submit", async (event) => {
     try {
       photo = await readProfilePhoto(file);
     } catch {
-      if (user === currentUser) profileError.textContent = "This photo could not be opened. Choose a different image.";
+      if (user === currentUser) showPhotoError("This photo could not be opened. Choose a different image.");
       return;
     } finally {
       fields.inert = false;
@@ -727,10 +811,11 @@ profileForm.addEventListener("submit", async (event) => {
     if (user !== currentUser) return;
     Object.assign(currentUser, profile);
     photoInput.value = "";
+    showPhotoError("");
     removePhoto = false;
     renderProfile();
     renderPhotoControls();
-    renderMessages();
+    render();
     profileError.textContent = "";
     profileStatus.textContent = "Profile updated.";
   } catch {
@@ -751,10 +836,14 @@ function renderSession() {
 }
 function changeSession(user) {
   currentUser = user;
+  selectedDirectMessagePeer = null;
+  directMessageDrafts.clear();
+  sendingDirectMessage = null;
+  directMessageReads = user ? loadDirectMessageReads(user.id) : new Map();
   closeProfileMenu();
   closeSettingsPages();
   closeSidebar();
-  for (const modal of [dialog, serverInfoDialog, editMessageDialog, addMemberDialog]) {
+  for (const modal of [dialog, serverInfoDialog, editMessageDialog, addMemberDialog, accessDeniedDialog, directMessageDialog]) {
     if (modal.open) modal.close();
   }
   renderSession();
@@ -805,6 +894,75 @@ const editMessageOption = $("#edit-message-option");
 const archiveChannelOption = $("#archive-channel-option");
 const deleteOption = $("#delete-entity");
 const serverInfoDialog = $("#server-info-dialog");
+const accessDeniedDialog = $("#access-denied-dialog");
+const directMessageDialog = $("#direct-message-dialog");
+const directMessageHomeButton = $("#open-direct-messages");
+const directMessageSearch = $("#direct-message-search");
+const directMessageSearchStatus = $("#direct-message-search-status");
+const directMessageSearchResults = $("#direct-message-search-results");
+let directMessageSearchTimer;
+let directMessageSearchVersion = 0;
+directMessageHomeButton.addEventListener("click", async () => {
+  if (!currentUser || !await updateState(next => { next.activeServerId = null; })) return;
+  selectedDirectMessagePeer = null;
+  closeSettingsPages();
+  render();
+});
+$("#add-direct-message").addEventListener("click", () => {
+  if (!currentUser || directMessageDialog.open) return;
+  resetDirectMessageSearch();
+  directMessageDialog.showModal();
+});
+directMessageDialog.addEventListener("close", () => {
+  if (!directMessageDialog.open) resetDirectMessageSearch();
+});
+function resetDirectMessageSearch() {
+  clearTimeout(directMessageSearchTimer);
+  directMessageSearchVersion += 1;
+  directMessageSearch.value = "";
+  directMessageSearchStatus.textContent = "";
+  directMessageSearchResults.replaceChildren();
+}
+$("#close-direct-message").addEventListener("click", () => directMessageDialog.close());
+directMessageSearch.addEventListener("input", () => {
+  clearTimeout(directMessageSearchTimer);
+  const version = ++directMessageSearchVersion;
+  const query = directMessageSearch.value.trim();
+  directMessageSearchResults.replaceChildren();
+  directMessageSearchStatus.textContent = query ? "Searching…" : "";
+  if (query) directMessageSearchTimer = setTimeout(() => searchDirectMessagePeople(query, version), 180);
+});
+
+async function searchDirectMessagePeople(query, version) {
+  if (!directMessageDialog.open || version !== directMessageSearchVersion) return;
+  try {
+    const people = await cloud.searchPeople(query);
+    if (!directMessageDialog.open || version !== directMessageSearchVersion) return;
+    for (const person of people) {
+      const row = node("li");
+      const button = node("button", "direct-message-person");
+      button.type = "button";
+      const avatar = node("span", "avatar");
+      avatar.setAttribute("aria-hidden", "true");
+      renderAvatar(avatar, person.name, loadUser(person.id)?.photo);
+      const identity = node("span");
+      identity.append(node("strong", "", person.name), node("small", "", person.email));
+      button.append(avatar, identity);
+      button.addEventListener("click", () => {
+        directMessageDialog.close();
+        openDirectConversation(person);
+      });
+      row.append(button);
+      directMessageSearchResults.append(row);
+    }
+    directMessageSearchStatus.textContent = people.length ? "" : "No matching people.";
+  } catch {
+    if (directMessageDialog.open && version === directMessageSearchVersion) {
+      directMessageSearchStatus.textContent = "Could not search for people. Try again.";
+    }
+  }
+}
+$("#close-access-denied").addEventListener("click", () => accessDeniedDialog.close());
 const editMessageDialog = $("#edit-message-dialog");
 const editMessageInput = $("#edit-message-input");
 const editMessageError = $("#edit-message-error");
@@ -859,7 +1017,7 @@ function contextMenuItems() {
 }
 function messageChannel(workspace, { serverId, channelId }) {
   return workspace.servers.find((server) => server.id === serverId && canAccess(server))
-    ?.channels.find((channel) => channel.id === channelId);
+    ?.channels.find((channel) => channel.id === channelId && canOpenChannel(channel));
 }
 async function changeMessage(target, change, allowModeration = false) {
   if (!currentUser) return "Sign in to change messages.";
@@ -884,6 +1042,7 @@ async function deleteServer(serverId) {
   if (!isAdmin() || storageBlocked || !server || !window.confirm(`Delete server “${server.name}” and all its channels and messages? This cannot be undone.`)) return;
   if (await updateState((next) => {
     recordEvent(next, server, "Servers", "Deleted server");
+    if (next.deletedServerIds && !next.deletedServerIds.includes(serverId)) next.deletedServerIds.push(serverId);
     next.servers = next.servers.filter((entry) => entry.id !== serverId);
     if (next.activeServerId === serverId) next.activeServerId = next.servers[0]?.id ?? null;
   })) {
@@ -932,6 +1091,88 @@ async function setChannelArchived(serverId, channelId, archive) {
     $("#channel-list").children[activeServer()?.channels.findIndex((entry) => entry.id === channel.id)]?.focus();
   }
 }
+function openDirectConversation(peer) {
+  selectedDirectMessagePeer = peer;
+  closeSettingsPages();
+  closeSidebar();
+  render();
+  $("#direct-message-heading").focus();
+}
+
+function unreadDirectMessage(conversation) {
+  const latest = conversation?.latestIncoming;
+  if (!latest) return false;
+  const read = directMessageReads.get(conversation.peer.id);
+  return !read || compareDirectMessageMarkers(latest, read) > 0;
+}
+
+function renderDirectMessages(showConversation) {
+  $("#direct-message-navigation").hidden = !currentUser;
+  $("#direct-message-home").hidden = !showConversation || !selectedDirectMessagePeer;
+  const empty = $("#direct-message-empty");
+  empty.hidden = true;
+  const list = $("#direct-message-list");
+  const scroll = list.scrollTop;
+  list.replaceChildren();
+  if (!currentUser) return [];
+
+  const conversations = new Map();
+  for (const message of state.directMessages ?? []) {
+    const peerId = directMessagePeer(message, currentUser.id);
+    if (!peerId) continue;
+    if (!conversations.has(peerId)) {
+      const peer = loadUser(peerId) ?? (peerId === selectedDirectMessagePeer?.id ? selectedDirectMessagePeer : null);
+      if (!peer) continue;
+      conversations.set(peerId, { peer, messages: [], latest: 0 });
+    }
+    const conversation = conversations.get(peerId);
+    conversation.messages.push(message);
+    conversation.latest = Math.max(conversation.latest, Date.parse(message.createdAt));
+    if (message.recipientId === currentUser.id &&
+      (!conversation.latestIncoming || compareDirectMessageMarkers(message, conversation.latestIncoming) > 0)) {
+      conversation.latestIncoming = message;
+    }
+  }
+  const selected = conversations.get(selectedDirectMessagePeer?.id);
+  const peer = selected?.peer ?? selectedDirectMessagePeer;
+  if (!document.hidden && !chat.hidden && unreadDirectMessage(selected)) {
+    const { id, createdAt } = selected.latestIncoming;
+    directMessageReads.set(peer.id, { id, createdAt });
+    try { localStorage.setItem(scopedKey(DIRECT_MESSAGE_READ_KEY, currentUser.id), JSON.stringify([...directMessageReads])); }
+    catch { /* Keep the read position in this tab if storage is unavailable. */ }
+  }
+  const heading = $("#direct-message-heading");
+  heading.textContent = peer?.name ?? "";
+  const headerAvatar = $("#direct-message-avatar");
+  headerAvatar.hidden = !peer;
+  if (peer) renderAvatar(headerAvatar, peer.name, peer.photo ?? loadUser(peer.id)?.photo);
+  empty.hidden = !showConversation || !peer || Boolean(selected);
+  empty.textContent = "No messages yet.";
+  const ordered = [...conversations.values()].sort((a, b) => b.latest - a.latest || a.peer.name.localeCompare(b.peer.name));
+  for (const conversation of ordered) {
+    const { peer } = conversation;
+    const isSelected = peer.id === selectedDirectMessagePeer?.id;
+    const button = node("button", `channel-button direct-message-contact${isSelected ? " active" : ""}`);
+    const avatar = node("span", "avatar");
+    avatar.setAttribute("aria-hidden", "true");
+    renderAvatar(avatar, peer.name, peer.photo);
+    button.type = "button";
+    button.append(avatar, node("span", "", peer.name));
+    if (unreadDirectMessage(conversation)) {
+      const dot = node("span", "direct-message-unread");
+      dot.setAttribute("aria-hidden", "true");
+      button.dataset.unread = "true";
+      button.setAttribute("aria-label", `${peer.name}, unread messages`);
+      button.append(dot);
+    }
+    if (isSelected) button.setAttribute("aria-current", "page");
+    button.addEventListener("click", () => openDirectConversation(peer));
+    list.append(button);
+  }
+  list.scrollTop = scroll;
+  return selected?.messages ?? [];
+}
+
 function render() {
   refreshAdminSettings();
   closeContextMenu();
@@ -939,6 +1180,16 @@ function render() {
   if (editMessageDialog.open && editingMessage && !messageChannel(state, editingMessage)) editMessageDialog.close();
   const server = activeServer();
   const channel = activeChannel();
+  const showDirectMessages = Boolean(currentUser && (!server || selectedDirectMessagePeer));
+  const directPeer = showDirectMessages && cloud ? selectedDirectMessagePeer : null;
+  const sidebarView = currentUser && !server ? "direct-messages" : "channels";
+  if (sidebar.dataset.view !== sidebarView) {
+    closeProfileMenu();
+    sidebar.dataset.view = sidebarView;
+    sidebar.insertBefore($(".profile-area"), sidebarView === "direct-messages" ? $(".sidebar-navigation") : null);
+  }
+  if (sidebarView === "direct-messages") directMessageHomeButton.setAttribute("aria-current", "page");
+  else directMessageHomeButton.removeAttribute("aria-current");
   $("#server-list").replaceChildren(...state.servers.filter(canAccess).map((entry) => {
     const button = node("button", `server-icon${entry.id === server?.id ? " active" : ""}`, entry.name);
     button.type = "button";
@@ -953,6 +1204,7 @@ function render() {
     button.setAttribute("aria-pressed", String(entry.id === server?.id));
     button.addEventListener("click", async () => {
       if (await updateState((next) => { next.activeServerId = entry.id; })) {
+        selectedDirectMessagePeer = null;
         closeSettingsPages();
         render();
         $("#message-status").textContent = `Switched to ${entry.name}.`;
@@ -960,19 +1212,42 @@ function render() {
     });
     return button;
   }));
+  $(".workspace-brand").hidden = !server;
   $("#server-name").textContent = server?.name ?? "";
+  menuButton.textContent = server ? "Workspace" : "Direct Messages";
   $("#channel-list").replaceChildren(...(server?.channels ?? []).map((entry) => {
     const button = node("button", `channel-button${entry.id === channel?.id ? " active" : ""}`);
     button.type = "button";
     const hash = node("span", "hash", "#");
     hash.setAttribute("aria-hidden", "true");
     button.append(hash, node("span", "", entry.name));
+    if (!canOpenChannel(entry)) {
+      const lock = node("span", "channel-lock");
+      lock.setAttribute("aria-hidden", "true");
+      button.append(lock);
+      button.setAttribute("aria-label", "#" + entry.name + " (locked)");
+      button.setAttribute("aria-haspopup", "dialog");
+      button.addEventListener("click", () => showChannelAccessDenied(entry.name));
+      return button;
+    }
     if (entry.archived) button.append(node("small", "channel-archived", "Archived"));
     if (entry.id === channel?.id) button.setAttribute("aria-current", "page");
     button.addEventListener("click", async () => {
-      if (await updateState((next) => { next.servers.find((s) => s.id === server.id).activeChannelId = entry.id; })) {
+      let selected = false;
+      const saved = await updateState(next => {
+        if (messageChannel(next, { serverId: server.id, channelId: entry.id })) {
+          serverFor(next, server.id).activeChannelId = entry.id;
+          selected = true;
+        }
+      });
+      if (!saved) return;
+      if (selected) {
+        selectedDirectMessagePeer = null;
         closeSettingsPages();
         render(); closeSidebar(); messageInput.focus();
+      } else {
+        render();
+        showChannelAccessDenied(entry.name);
       }
     });
     if (isAdmin()) {
@@ -985,27 +1260,40 @@ function render() {
     }
     return button;
   }));
-  chat.setAttribute("aria-label", channel ? `Chat: ${channel.name}` : "Chat");
-  $("#composer-label").textContent = channel ? `#${channel.name}` : "";
-  messageInput.placeholder = channel ? `Message #${channel.name}…` : "";
-  messageInput.value = pendingDrafts.get(channel?.id)?.text ?? (isAdmin() ? channel?.draft : channel?.drafts?.[currentUser?.id]) ?? "";
-  messageForm.style.visibility = channel ? "visible" : "hidden";
-  messageForm.setAttribute("aria-hidden", String(!channel));
-  messageForm.inert = !channel;
-  messageInput.disabled = storageBlocked || !currentUser || !channel || Boolean(channel.archived);
+  chat.setAttribute("aria-label", showDirectMessages ? "Direct Messages" : channel ? `Chat: ${channel.name}` : "Chat");
+  chat.dataset.view = showDirectMessages ? "direct-messages" : "channels";
+  messageList.setAttribute("aria-label", showDirectMessages ? "Direct messages" : "Channel messages");
+  const target = channel ? `#${channel.name}` : (directPeer && (loadUser(directPeer.id)?.name ?? directPeer.name));
+  const canCompose = Boolean(channel || directPeer);
+  const directDraft = directMessageDrafts.get(directPeer?.id);
+  const composerLabel = $("#composer-label");
+  composerLabel.textContent = directPeer ? `Message ${target}` : target || "";
+  composerLabel.className = directPeer ? "visually-hidden" : "";
+  messageInput.placeholder = target ? `Message ${target}…` : "";
+  messageInput.value = directPeer ? directDraft?.text ?? ""
+    : pendingDrafts.get(channel?.id)?.text ?? (isAdmin() ? channel?.draft : channel?.drafts?.[currentUser?.id]) ?? "";
+  messageForm.style.visibility = canCompose ? "visible" : "hidden";
+  messageForm.setAttribute("aria-hidden", String(!canCompose));
+  messageForm.inert = !canCompose;
+  messageInput.disabled = storageBlocked || !currentUser || !canCompose || Boolean(channel?.archived);
   $("#archived-channel-note").hidden = !channel?.archived;
   $("#add-server").hidden = !isAdmin();
   $("#add-server").disabled = storageBlocked;
-  const channelNavigation = $(".channel-navigation");
-  channelNavigation.style.visibility = server ? "visible" : "hidden";
-  channelNavigation.setAttribute("aria-hidden", String(!server));
-  channelNavigation.inert = !server;
+  $(".channel-navigation").hidden = !server;
   $("#add-channel").hidden = !isAdmin();
   $("#add-channel").disabled = storageBlocked || !server;
-  messageForm.querySelector("button").disabled = messageInput.disabled || messageSending;
-  $("#message-error").textContent = "";
-  renderMessages();
-  document.title = channel ? `${server.name} · #${channel.name} | TeamConnect` : server ? `${server.name} | TeamConnect` : "TeamConnect";
+  messageForm.querySelector("button").disabled = messageInput.disabled || (directPeer ? Boolean(sendingDirectMessage) : messageSending);
+  $("#message-error").textContent = directDraft?.error ?? "";
+  const directMessages = renderDirectMessages(showDirectMessages);
+  messageList.hidden = showDirectMessages && !directMessages.length;
+  renderMessages(channel?.messages ?? directMessages, channel);
+  document.title = channel ? `${server.name} · #${channel.name} | TeamConnect`
+    : directPeer ? `${target} | TeamConnect` : server ? `${server.name} | TeamConnect` : "TeamConnect";
+}
+function showChannelAccessDenied(channelName) {
+  if (!currentUser || accessDeniedDialog.open) return;
+  $("#access-denied-description").textContent = `You don’t have access to #${channelName}.`;
+  accessDeniedDialog.showModal();
 }
 function openCreate(mode, serverId = activeServer()?.id) {
   if (!isAdmin() || storageBlocked || (mode === "channel" && !serverFor(state, serverId))) return;
@@ -1105,8 +1393,6 @@ function renderServerInfo() {
     ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(createdAt)
     : "Unavailable";
   $("#server-info-channels").textContent = server.channels.length.toLocaleString();
-  $("#server-info-messages").textContent = server.channels
-    .reduce((total, channel) => total + channel.messages.length, 0).toLocaleString();
   return true;
 }
 $("#close-server-info").addEventListener("click", () => serverInfoDialog.close());
@@ -1244,6 +1530,7 @@ $("#create-form").addEventListener("submit", async (event) => {
   });
   if (creationError) { $("#dialog-error").textContent = creationError; return; }
   if (!saved) { $("#dialog-error").textContent = "Could not save. Check your connection or storage and try again."; return; }
+  selectedDirectMessagePeer = null;
   const status = `${isChannel ? "Channel" : "Server"} ${name} created.`;
   dialog.close();
   if (isChannel && !$("#admin-page").hidden && adminSection === 0) {
@@ -1258,15 +1545,57 @@ $("#create-form").addEventListener("submit", async (event) => {
     $("#message-status").textContent = status;
   }
 });
+async function sendDirectMessage(peer, text) {
+  const sender = currentUser;
+  const draft = directMessageDrafts.get(peer.id) ?? { text: messageInput.value };
+  const attempt = draft.attempt?.text === text ? draft.attempt : { id: id(), senderId: sender.id, recipientId: peer.id, text };
+  draft.attempt = attempt;
+  draft.error = "";
+  directMessageDrafts.set(peer.id, draft);
+  sendingDirectMessage = attempt;
+  $("#message-error").textContent = "";
+  messageForm.querySelector("button").disabled = true;
+  let saved = false;
+  try {
+    saved = await queueCloud(async (_authId, isCurrent) => {
+      const message = await cloud.sendDirectMessage(attempt);
+      if (!isCurrent()) return false;
+      if (!validDirectMessage(message) || message.id !== attempt.id ||
+          message.authorId !== sender.id || message.recipientId !== peer.id) throw new Error("Invalid direct message response.");
+      if (!state.directMessages.some(entry => entry.id === message.id)) state.directMessages.push(message);
+      return true;
+    });
+  } catch (error) {
+    if (sender !== currentUser) return;
+    if (error.code === "direct_message_conflict" || error.code === "23505") draft.attempt = null;
+    draft.error = "Could not send the message. Try again.";
+    refreshCloud();
+  }
+  if (sendingDirectMessage !== attempt) return;
+  sendingDirectMessage = null;
+  if (saved) {
+    draft.attempt = null;
+    if (draft.text.trim() === text) directMessageDrafts.delete(peer.id);
+  }
+  if (saved || selectedDirectMessagePeer?.id === peer.id) render();
+  if (saved && selectedDirectMessagePeer?.id === peer.id && !chat.hidden) {
+    $("#message-status").textContent = "Message sent.";
+    messageInput.focus();
+  }
+}
+
 messageForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (messageSending || !currentUser || !activeChannel() || activeChannel().archived) return;
+  const channel = activeChannel();
+  const peer = selectedDirectMessagePeer;
+  if (messageInput.disabled || (peer ? sendingDirectMessage : messageSending) || (!channel && !peer)) return;
   const text = messageInput.value.trim();
   if (!text || text.length > MAX_MESSAGE_LENGTH) {
     $("#message-error").textContent = "Enter a message of 1–2,000 characters.";
     messageInput.focus(); return;
   }
-  const channelId = activeChannel().id;
+  if (peer) return sendDirectMessage(peer, text);
+  const channelId = channel.id;
   const serverId = activeServer()?.id;
   const draft = pendingDrafts.get(channelId);
   if (draft) clearTimeout(draft.timer);
@@ -1303,15 +1632,25 @@ messageForm.addEventListener("submit", async (event) => {
     render(); $("#message-status").textContent = "Message sent."; messageInput.focus();
   } else if (saved) {
     render();
-    $("#message-error").textContent = "This channel has been archived or removed.";
+    $("#message-error").textContent = "This channel is read-only or unavailable.";
   }
 });
 messageInput.addEventListener("input", () => {
-  if (!currentUser || !activeChannel() || activeChannel().archived) return;
+  if (messageInput.disabled) return;
   $("#message-error").textContent = ""; $("#message-status").textContent = "";
-  const channelId = activeChannel().id;
-  const serverId = activeServer()?.id;
   const text = messageInput.value;
+  const peer = selectedDirectMessagePeer;
+  if (peer) {
+    const draft = directMessageDrafts.get(peer.id) ?? {};
+    draft.text = text;
+    draft.error = "";
+    directMessageDrafts.set(peer.id, draft);
+    return;
+  }
+  const channel = activeChannel();
+  if (!channel || channel.archived) return;
+  const channelId = channel.id;
+  const serverId = activeServer()?.id;
   if (cloudEnabled) {
     const previous = pendingDrafts.get(channelId);
     if (previous) clearTimeout(previous.timer);
@@ -1346,7 +1685,7 @@ menuButton.addEventListener("click", () => {
   const open = sidebar.classList.toggle("open"); menuButton.setAttribute("aria-expanded", String(open));
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && sidebar.classList.contains("open") && !dialog.open) { closeSidebar(); menuButton.focus(); }
+  if (event.key === "Escape" && sidebar.classList.contains("open") && !dialog.open && !accessDeniedDialog.open && !directMessageDialog.open) { closeSidebar(); menuButton.focus(); }
 });
 window.addEventListener("storage", (event) => {
   if (cloudEnabled) return;

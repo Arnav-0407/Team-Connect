@@ -4,7 +4,8 @@ const { dirname, resolve } = require("node:path");
 const { openDatabase, AppError } = require("./database.cjs");
 
 const root = resolve(__dirname, "..");
-const cookieName = "team_connect_session";
+// Use a new name so browsers cannot resume cookies issued with a persistent lifetime.
+const cookieName = "team_connect_browser_session";
 const types = { html: "text/html", js: "text/javascript", css: "text/css" };
 
 function sendJson(response, status, data, headers = {}) {
@@ -34,7 +35,15 @@ function backendConfig(env) {
   const url = env.SUPABASE_URL;
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY;
   const mode = env.TEAM_CONNECT_BACKEND ?? (url || publishableKey ? "supabase" : "sqlite");
-  if (mode === "sqlite") return { backend: mode };
+  const config = { backend: mode };
+  for (const [key, variable] of [["terms", "TEAM_CONNECT_TERMS_URL"], ["privacy", "TEAM_CONNECT_PRIVACY_URL"]]) {
+    if (!env[variable]) continue;
+    let link;
+    try { link = new URL(env[variable]); } catch {}
+    if (link?.protocol !== "https:" || link.username || link.password) throw new Error(variable + " must be an HTTPS URL.");
+    (config.privacyDocuments ??= {})[key] = link.href;
+  }
+  if (mode === "sqlite") return config;
   if (mode !== "supabase") throw new Error("TEAM_CONNECT_BACKEND must be supabase or sqlite.");
   let project;
   try { project = new URL(url); } catch {}
@@ -44,7 +53,7 @@ function backendConfig(env) {
       publishableKey === "sb_publishable_your_key_here") {
     throw new Error("Set the Supabase project URL and publishable key in .env.");
   }
-  return { backend: mode, url: project.origin, publishableKey };
+  return { ...config, url: project.origin, publishableKey };
 }
 
 const browserConfigSource = config => "globalThis.teamConnectConfig = " + JSON.stringify(config) + ";\n";
@@ -56,8 +65,8 @@ function createTeamConnectServer({ filename, origin, config = { backend: "sqlite
   const streams = new Set();
   const attempts = new Map();
 
-  function sessionCookie(token, maxAge = db.sessionLifetime / 1000) {
-    return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+  function sessionCookie(token) {
+    return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax${token ? "" : "; Max-Age=0"}${secure ? "; Secure" : ""}`;
   }
 
   function pushUpdates(accounts) {
@@ -117,25 +126,44 @@ function createTeamConnectServer({ filename, origin, config = { backend: "sqlite
       await jsonBody(request);
       db.signOut(token);
       pushUpdates();
-      return sendJson(response, 200, {}, { "Set-Cookie": sessionCookie("", 0) });
+      return sendJson(response, 200, {}, { "Set-Cookie": sessionCookie("") });
     }
     if (!account) throw new AppError(401, "Sign in to Team Connect.");
     if (request.method === "POST" && pathname === "/api/password") {
       const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current) throw new AppError(401, "Sign in to Team Connect.");
+      if (fields?.email !== undefined && fields.email !== current.email) {
+        throw new AppError(409, "The signed-in account changed. Sign in again.");
+      }
       if (typeof fields?.oldPassword !== "string" || fields.oldPassword.length > 1024 ||
           typeof fields.newPassword !== "string" || fields.newPassword.length > 1024) {
         throw new AppError(400, "Enter your current and new passwords.");
       }
-      throttleLogin(request, account.email);
-      const verified = await db.verifyPassword(account.email, fields.oldPassword);
+      throttleLogin(request, current.email);
+      const verified = await db.verifyPassword(current.email, fields.oldPassword);
       if (!verified) throw new AppError(403, "The current password is incorrect.", "invalid_credentials");
-      await db.setPassword(account.id, fields.newPassword, null, verified.password_hash);
+      await db.setPassword(current.id, fields.newPassword, null, verified.password_hash);
       pushUpdates();
-      const newToken = db.issueSession(account.id);
-      return sendJson(response, 200, { session: session(account) }, { "Set-Cookie": sessionCookie(newToken) });
+      const newToken = db.issueSession(current.id);
+      return sendJson(response, 200, { session: session(current) }, { "Set-Cookie": sessionCookie(newToken) });
     }
     if (request.method === "GET" && pathname === "/api/workspace") {
       return sendJson(response, 200, db.snapshot(account));
+    }
+    if (request.method === "POST" && pathname === "/api/direct-message-search") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current) throw new AppError(401, "Sign in to Team Connect.");
+      return sendJson(response, 200, { people: db.searchPeople(current, fields?.query) });
+    }
+    if (request.method === "POST" && pathname === "/api/direct-messages") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current) throw new AppError(401, "Sign in to Team Connect.");
+      const { message, affected } = db.sendDirectMessage(current, fields);
+      if (affected.size) pushUpdates(affected);
+      return sendJson(response, 200, { message });
     }
     if (request.method === "GET" && pathname === "/api/revision") {
       return sendJson(response, 200, { account: account.id, revision: account.revision });
@@ -146,6 +174,13 @@ function createTeamConnectServer({ filename, origin, config = { backend: "sqlite
       if (!current) throw new AppError(401, "Sign in to Team Connect.");
       const changed = db.commit(current, fields?.changes);
       pushUpdates(changed);
+      return sendJson(response, 200, {});
+    }
+    if (request.method === "POST" && pathname === "/api/delete-activity-log") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current) throw new AppError(401, "Sign in to Team Connect.");
+      pushUpdates(db.deleteActivityLog(current, fields?.serverId));
       return sendJson(response, 200, {});
     }
     if (request.method === "GET" && pathname === "/api/live") {

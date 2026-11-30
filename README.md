@@ -5,14 +5,14 @@ Team Connect uses Supabase for sign-in, shared history, and live chat when `.env
 ## Connect the Supabase project
 
 1. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`. The app uses the publishable key. Keep the database password and secret keys in Supabase.
-2. In your Supabase project's **SQL Editor**, run `supabase/migrations/20261124000000_team_connect.sql` once. It creates the workspace schema, restricts API access, and enables Realtime for account revisions.
-3. In **Authentication → Users**, create and confirm the three email/password users below. Use individual passwords. If you use different addresses, update the email addresses in `supabase/link-accounts.sql`. Run that file in the SQL Editor to link confirmed users. It reports the status of each account and can be run again as users are confirmed.
+2. In your Supabase project's **SQL Editor**, run each unapplied file in `supabase/migrations` in filename order. The migrations set up the workspace, enable Member Access, let admins delete activity logs for deleted servers, and add live direct messaging.
+3. In **Authentication → Users**, create and confirm the three email/password users. Use individual passwords. Copy `supabase/link-accounts.sql` into the SQL Editor and replace the example addresses there before running it. The script reports the status of each account and can be run again as users are confirmed.
 
-| Account | Default sign-in email |
+| Account | Example sign-in email |
 | --- | --- |
-| Admin | admin@gmail.com |
-| Arnav Shaw | arnavshaw@gmail.com |
-| Parth Singhal | parthsinghal@gmail.com |
+| Admin | admin@example.test |
+| Arnav Shaw | employee-one@example.test |
+| Parth Singhal | employee-two@example.test |
 
 From the Team Connect folder, run:
 
@@ -24,6 +24,8 @@ npm start
 If Team Connect was already running, restart it so it reads `.env`. Open http://127.0.0.1:8000 using two different browsers or browser profiles. Sign in as Admin in one, create a server and channel, and add an employee. Sign in as that employee in the other browser. Send and edit messages in both browsers, then refresh and verify that the history remains.
 
 To serve the app to other devices, deploy the Node frontend behind HTTPS with the same two Supabase environment variables. The browsers connect to the shared Supabase project for chat and sign-in.
+
+Set `TEAM_CONNECT_TERMS_URL` and `TEAM_CONNECT_PRIVACY_URL` in `.env` to link your published HTTPS documents from **Data & Privacy**. Restart the Node server or regenerate the Live Server frontend after changing these links.
 
 ## Open with VS Code Live Server
 

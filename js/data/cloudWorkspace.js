@@ -13,11 +13,12 @@ function cloudWorkspaceState(records, accountId, previous = {}) {
   }
   for (const { kind, id, data } of records) {
     const channel = channels.get(data.channelId);
-    if (kind === "message" && channel) {
+    if (!channel || channel.locked) continue;
+    if (kind === "message") {
       const { serverId, channelId, ...message } = data;
       channel.messages.push({ ...message, id });
     }
-    if (kind === "draft" && channel && data.owner === accountId) {
+    if (kind === "draft" && data.owner === accountId) {
       if (accountId === "user-arnav") channel.draft = data.text;
       else channel.drafts[accountId] = data.text;
     }
@@ -30,9 +31,10 @@ function cloudWorkspaceState(records, accountId, previous = {}) {
   for (const server of state.servers) {
     server.channels.sort(byDate("createdAt"));
     const selected = previous.servers?.find(entry => entry.id === server.id)?.activeChannelId;
-    server.activeChannelId = server.channels.find(entry => entry.id === selected)?.id ?? server.channels[0]?.id ?? null;
+    server.activeChannelId = server.channels.find(entry => entry.id === selected && !entry.locked)?.id
+      ?? server.channels.find(entry => !entry.locked)?.id ?? null;
   }
-  state.activeServerId = servers.has(previous.activeServerId) ? previous.activeServerId : state.servers[0]?.id ?? null;
+  state.activeServerId = servers.has(previous.activeServerId) ? previous.activeServerId : null;
   state.events.sort(byDate("time"));
   state.helpRequests.sort(byDate("createdAt"));
   return state;
@@ -45,8 +47,9 @@ function cloudWorkspaceRecords(state, accountId, knownAccounts) {
     const { id: serverId, channels, activeChannelId, ...metadata } = server;
     add("server", serverId, { ...metadata, memberIds: server.memberIds ?? knownAccounts });
     for (const channel of channels) {
-      const { id: channelId, messages, draft, drafts, ...properties } = channel;
+      const { id: channelId, messages, draft, drafts, locked, ...properties } = channel;
       add("channel", channelId, { ...properties, serverId, archived: Boolean(channel.archived) });
+      if (locked) continue;
       for (const { id, ...message } of messages) add("message", id, { ...message, serverId, channelId });
       const text = accountId === "user-arnav" ? draft : drafts?.[accountId];
       if (text) add("draft", accountId + ":" + channelId, { serverId, channelId, owner: accountId, text });
@@ -94,16 +97,11 @@ function createCloudWorkspace() {
     return data;
   }
 
-  async function getSession() {
-    return (await request("session")).session;
-  }
-
   return {
-    getSession,
     onAuthChange(callback) {
       authEvents?.addEventListener("message", async () => {
         try {
-          const session = await getSession();
+          const { session } = await request("session");
           callback(session ? "SIGNED_IN" : "SIGNED_OUT", session);
         } catch { /* The next revision or reconnect will recheck the session. */ }
       });
@@ -117,14 +115,17 @@ function createCloudWorkspace() {
       await request("sign-out", {});
       authEvents?.postMessage("session-changed");
     },
-    changePassword: (_email, oldPassword, newPassword) => request("password", { oldPassword, newPassword }),
+    changePassword: (email, oldPassword, newPassword) => request("password", { email, oldPassword, newPassword }),
     snapshot: () => request("workspace"),
+    searchPeople: async query => (await request("direct-message-search", { query })).people,
+    sendDirectMessage: async message => (await request("direct-messages", message)).message,
     async revision(accountId) {
       const { account, revision } = await request("revision");
       if (account !== accountId) throw Object.assign(new Error("The signed-in account changed."), { status: 401 });
       return revision;
     },
     commit: changes => request("changes", { changes }),
+    deleteActivityLog: serverId => request("delete-activity-log", { serverId }),
     subscribe(_accountId, refresh) {
       const stream = new EventSource("/api/live");
       stream.addEventListener("message", refresh);

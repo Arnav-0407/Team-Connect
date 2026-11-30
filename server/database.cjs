@@ -5,9 +5,9 @@ const { mkdirSync, openSync, closeSync } = require("node:fs");
 const { dirname, resolve } = require("node:path");
 
 const accounts = [
-  { id: "user-arnav", name: "Admin", email: "admin@gmail.com", role: "Workspace Admin" },
-  { id: "employee-arnav", name: "Arnav Shaw", email: "arnavshaw@gmail.com", role: "Employee" },
-  { id: "employee-parth", name: "Parth Singhal", email: "parthsinghal@gmail.com", role: "Employee" }
+  { id: "user-arnav", name: "Admin", email: "admin@example.test", role: "Workspace Admin" },
+  { id: "employee-arnav", name: "Arnav Shaw", email: "employee-one@example.test", role: "Employee" },
+  { id: "employee-parth", name: "Parth Singhal", email: "employee-two@example.test", role: "Employee" }
 ];
 const databasePath = process.env.TEAM_CONNECT_DB || resolve(__dirname, "../.data/team-connect.sqlite");
 const derive = promisify(scrypt);
@@ -40,6 +40,11 @@ function only(data, fields) {
 function omit(data, fields) {
   return Object.fromEntries(Object.entries(data).filter(([key]) => !fields.includes(key)));
 }
+function validChannelRestrictions(channel, employees) {
+  if (!("deniedMemberIds" in channel)) return true;
+  const ids = channel.deniedMemberIds;
+  return Array.isArray(ids) && new Set(ids).size === ids.length && ids.every(id => employees.has(id));
+}
 
 function openDatabase(filename = databasePath) {
   if (filename !== ":memory:") {
@@ -60,6 +65,16 @@ function openDatabase(filename = databasePath) {
       token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       expires_at INTEGER NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS direct_messages (
+      id TEXT PRIMARY KEY,
+      author_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      recipient_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      text TEXT NOT NULL CHECK (length(trim(text)) BETWEEN 1 AND 2000),
+      created_at TEXT NOT NULL,
+      CHECK (author_id <> recipient_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS direct_messages_author ON direct_messages (author_id);
+    CREATE INDEX IF NOT EXISTS direct_messages_recipient ON direct_messages (recipient_id);
     CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account_id);
     CREATE TABLE IF NOT EXISTS records (
       kind TEXT NOT NULL CHECK (kind IN ('server','channel','message','draft','profile','help','event')),
@@ -70,12 +85,31 @@ function openDatabase(filename = databasePath) {
     CREATE INDEX IF NOT EXISTS records_server ON records (kind, json_extract(data, '$.serverId'));
     CREATE INDEX IF NOT EXISTS records_channel ON records (kind, json_extract(data, '$.channelId'));
   `);
+  transaction(() => {
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'deleted_servers'").get()) return;
+    db.exec(`
+      CREATE TABLE deleted_servers (server_id TEXT PRIMARY KEY) STRICT;
+      INSERT INTO deleted_servers (server_id)
+      SELECT DISTINCT json_extract(event.data, '$.serverId') FROM records event
+      WHERE event.kind = 'event' AND json_extract(event.data, '$.category') = 'Servers'
+        AND json_extract(event.data, '$.action') = 'Deleted server'
+        AND json_type(event.data, '$.serverId') = 'text' AND NOT EXISTS (
+          SELECT 1 FROM records server WHERE server.kind = 'server' AND server.id = json_extract(event.data, '$.serverId')
+        );
+    `);
+  });
   const seed = db.prepare("INSERT OR IGNORE INTO accounts (id, name, email, role) VALUES (?, ?, ?, ?)");
   for (const account of accounts) seed.run(account.id, account.name, account.email, account.role);
 
   const findAccount = db.prepare("SELECT * FROM accounts WHERE id = ?");
   const findEmail = db.prepare("SELECT * FROM accounts WHERE email = ?");
   const directory = db.prepare("SELECT id, name, email, role FROM accounts");
+  const selectDirectMessages = `SELECT m.id, m.author_id AS authorId, a.name AS authorName,
+    m.recipient_id AS recipientId, m.text, m.created_at AS createdAt
+    FROM direct_messages m JOIN accounts a ON a.id = m.author_id`;
+  const directMessages = db.prepare(`${selectDirectMessages} WHERE m.author_id = ? OR m.recipient_id = ?`);
+  const findDirectMessage = db.prepare(`${selectDirectMessages} WHERE m.id = ?`);
+  const insertDirectMessage = db.prepare("INSERT INTO direct_messages (id, author_id, recipient_id, text, created_at) VALUES (?, ?, ?, ?, ?)");
   const readRecord = db.prepare("SELECT data FROM records WHERE kind = ? AND id = ?");
   const readKind = db.prepare("SELECT id, data FROM records WHERE kind = ?");
   const list = db.prepare("SELECT kind, id, data FROM records ORDER BY kind, id");
@@ -83,6 +117,12 @@ function openDatabase(filename = databasePath) {
   const remove = db.prepare("DELETE FROM records WHERE kind = ? AND id = ?");
   const removeServer = db.prepare("DELETE FROM records WHERE kind IN ('channel','message','draft') AND json_extract(data, '$.serverId') = ?");
   const removeChannel = db.prepare("DELETE FROM records WHERE kind IN ('message','draft') AND json_extract(data, '$.channelId') = ?");
+  const rememberDeletedServer = db.prepare("INSERT OR IGNORE INTO deleted_servers VALUES (?)");
+  const deletedServer = db.prepare("SELECT 1 FROM deleted_servers WHERE server_id = ?");
+  const serversWithDeletableLogs = db.prepare(`SELECT DISTINCT deleted.server_id FROM deleted_servers deleted
+    JOIN records event ON event.kind = 'event' AND json_extract(event.data, '$.serverId') = deleted.server_id
+    WHERE NOT EXISTS (SELECT 1 FROM records server WHERE server.kind = 'server' AND server.id = deleted.server_id)`);
+  const removeActivityLog = db.prepare("DELETE FROM records WHERE kind = 'event' AND json_extract(data, '$.serverId') = ?");
   const trimEvents = db.prepare(`DELETE FROM records WHERE kind = 'event' AND id IN (
     SELECT id FROM records WHERE kind = 'event' ORDER BY julianday(json_extract(data, '$.time')) DESC, id LIMIT -1 OFFSET 500
   )`);
@@ -147,22 +187,72 @@ function openDatabase(filename = databasePath) {
     const entries = list.all().map(row => ({ ...row, data: JSON.parse(row.data) }));
     const servers = new Set(entries.filter(({ kind, data }) => kind === "server" && data.memberIds.includes(account.id))
       .map(({ id }) => id));
+    const lockedChannels = new Set(entries.filter(({ kind, data }) =>
+      kind === "channel" && data.deniedMemberIds?.includes(account.id)).map(({ id }) => id));
     return {
       account: account.id,
       revision,
+      directMessages: directMessages.all(account.id, account.id),
+      deletedServerIds: admin ? serversWithDeletableLogs.all().map(row => row.server_id) : [],
       accounts: Object.fromEntries(directory.all().map(({ id, name, email, role }) => [
         id, { name, email: admin || id === account.id ? email : "", role }
       ])),
       records: entries.filter(({ kind, id, data }) => {
         if (kind === "server") return servers.has(id);
-        if (kind === "channel" || kind === "message") return servers.has(data.serverId);
-        if (kind === "draft") return data.owner === account.id && servers.has(data.serverId);
+        if (kind === "channel") return servers.has(data.serverId);
+        if (kind === "message" || kind === "draft") {
+          return servers.has(data.serverId) && !lockedChannels.has(data.channelId) &&
+            (kind === "message" || data.owner === account.id);
+        }
         if (kind === "help") return admin || data.authorId === account.id;
         return kind === "profile" || (kind === "event" && admin);
-      }).map(record => record.kind === "profile" && record.id !== account.id
-        ? { ...record, data: omit(record.data, ["email", "appearance"]) }
-        : record)
+      }).map(record => {
+        if (record.kind === "profile" && record.id !== account.id) {
+          return { ...record, data: omit(record.data, ["email", "appearance"]) };
+        }
+        if (record.kind === "channel" && !admin) {
+          const data = omit(record.data, ["deniedMemberIds"]);
+          if (lockedChannels.has(record.id)) data.locked = true;
+          return { ...record, data };
+        }
+        return record;
+      })
     };
+  }
+
+  function searchPeople(account, query) {
+    requireInput(typeof query === "string" && query.length <= 254, "Enter a name or email address.");
+    const term = query.trim().toLowerCase();
+    if (!term) return [];
+    return directory.all().filter(person => person.id !== account.id).map(person => {
+      const name = read("profile", person.id)?.name;
+      const displayName = typeof name === "string" ? name.trim() : "";
+      return { id: person.id, name: displayName || person.name, email: person.email };
+    }).filter(person => person.name.toLowerCase().includes(term) || person.email.toLowerCase().includes(term))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email)).slice(0, 25);
+  }
+
+  function sendDirectMessage(account, fields) {
+    const { id, senderId, recipientId, text: content } = fields ?? {};
+    allow(senderId === account.id, "The signed-in account changed. Sign in again.");
+    requireInput(text(id, 1, 250) && text(recipientId, 1, 300) && recipientId !== account.id,
+      "Choose a valid direct-message recipient.");
+    const body = typeof content === "string" ? content.trim() : "";
+    requireInput(text(body, 1, 2000), "Enter a message of 1–2,000 characters.");
+    return transaction(() => {
+      const previous = findDirectMessage.get(id);
+      if (previous) {
+        if (previous.authorId !== account.id || previous.recipientId !== recipientId || previous.text !== body) {
+          throw new AppError(409, "This message ID is already in use.", "direct_message_conflict");
+        }
+        return { message: previous, affected: new Set() };
+      }
+      requireInput(findAccount.get(recipientId), "Choose a valid direct-message recipient.");
+      insertDirectMessage.run(id, account.id, recipientId, body, new Date().toISOString());
+      const affected = new Set([account.id, recipientId]);
+      for (const accountId of affected) bump.run(accountId);
+      return { message: findDirectMessage.get(id), affected };
+    });
   }
 
   function commit(account, changes) {
@@ -171,6 +261,7 @@ function openDatabase(filename = databasePath) {
     const people = directory.all();
     const accountIds = people.map(person => person.id);
     const adminIds = people.filter(person => person.role === "Workspace Admin").map(person => person.id);
+    const employeeIds = new Set(people.filter(person => person.role === "Employee").map(person => person.id));
     const affected = new Set();
     const notify = ids => ids.forEach(id => affected.add(id));
 
@@ -198,9 +289,10 @@ function openDatabase(filename = databasePath) {
           case "channel":
             allow(admin && members(record.serverId).includes(account.id));
             if (after) {
-              requireInput(only(after, ["name", "serverId", "archived", "createdAt"]) &&
+              requireInput(only(after, ["name", "serverId", "archived", "createdAt", "deniedMemberIds"]) &&
                 after.serverId === record.serverId && text(after.name, 1, 60) && after.name.trim() &&
-                typeof after.archived === "boolean" && (!("createdAt" in after) || date(after.createdAt)));
+                typeof after.archived === "boolean" && (!("createdAt" in after) || date(after.createdAt)) &&
+                validChannelRestrictions(after, employeeIds));
               requireInput(!readKind.all("channel").some(row => {
                 const channel = JSON.parse(row.data);
                 return row.id !== id && channel.serverId === record.serverId && channel.name.toLowerCase() === after.name.toLowerCase();
@@ -211,8 +303,9 @@ function openDatabase(filename = databasePath) {
           case "message":
           case "draft": {
             const channel = read("channel", record.channelId);
+            const allowedMembers = members(record.serverId).filter(id => !channel?.deniedMemberIds?.includes(id));
             allow(channel && !channel.archived && channel.serverId === record.serverId &&
-              members(record.serverId).includes(account.id), "This channel is read-only or unavailable.");
+              allowedMembers.includes(account.id), "This channel is read-only or unavailable.");
             if (kind === "draft") {
               allow(record.owner === account.id && id === account.id + ":" + record.channelId);
               if (after) requireInput(only(after, ["text", "owner", "channelId", "serverId"]) &&
@@ -240,7 +333,7 @@ function openDatabase(filename = databasePath) {
               }));
               notify(adminIds);
             }
-            notify(members(record.serverId));
+            notify(allowedMembers);
             break;
           }
           case "profile": {
@@ -281,7 +374,10 @@ function openDatabase(filename = databasePath) {
         if (after) put.run(kind, id, JSON.stringify(after));
         else {
           remove.run(kind, id);
-          if (kind === "server") removeServer.run(id);
+          if (kind === "server") {
+            rememberDeletedServer.run(id);
+            removeServer.run(id);
+          }
           if (kind === "channel") removeChannel.run(id);
         }
       }
@@ -291,14 +387,34 @@ function openDatabase(filename = databasePath) {
     });
   }
 
+  function deleteActivityLog(account, serverId) {
+    allow(account.role === "Workspace Admin");
+    requireInput(text(serverId, 1, 300), "Choose a valid server.");
+    return transaction(() => {
+      allow(deletedServer.get(serverId) && !read("server", serverId), "Only logs for deleted servers can be removed.");
+      const affected = new Set();
+      if (removeActivityLog.run(serverId).changes) {
+        for (const person of directory.all()) {
+          if (person.role !== "Workspace Admin") continue;
+          bump.run(person.id);
+          affected.add(person.id);
+        }
+      }
+      return affected;
+    });
+  }
+
   function importRecords(records) {
     return transaction(() => {
-      for (const { kind, id, data } of JSON.parse(JSON.stringify(records))) {
+      const imported = JSON.parse(JSON.stringify(records));
+      for (const { kind, id, data } of imported) {
         const previous = read(kind, id);
         if (previous && !equal(previous, data)) throw new Error("Import conflicts with existing " + kind + " " + id);
         put.run(kind, id, JSON.stringify(data));
       }
-      const accountIds = directory.all().map(person => person.id);
+      const people = directory.all();
+      const accountIds = people.map(person => person.id);
+      const employeeIds = new Set(people.filter(person => person.role === "Employee").map(person => person.id));
       for (const { kind, id, data: json } of list.all()) {
         const data = JSON.parse(json);
         if (kind === "server") {
@@ -308,6 +424,7 @@ function openDatabase(filename = databasePath) {
         if (["channel", "message", "draft"].includes(kind)) {
           requireInput(read("server", data.serverId), "Missing server for imported " + kind + " " + id);
         }
+        if (kind === "channel") requireInput(validChannelRestrictions(data, employeeIds), "Invalid imported channel access " + id);
         if (kind === "message" || kind === "draft") {
           requireInput(read("channel", data.channelId)?.serverId === data.serverId,
             "Missing channel for imported " + kind + " " + id);
@@ -317,14 +434,17 @@ function openDatabase(filename = databasePath) {
             typeof data.authorName === "string" && date(data.createdAt), "Invalid imported message " + id);
         }
       }
+      for (const { kind, data } of imported) {
+        if (kind === "event" && data.category === "Servers" && data.action === "Deleted server" &&
+            text(data.serverId, 1, 300) && !read("server", data.serverId)) rememberDeletedServer.run(data.serverId);
+      }
       trimEvents.run();
       for (const id of accountIds) bump.run(id);
     });
   }
 
   return {
-    close: () => db.close(), snapshot, commit, importRecords, verifyPassword, setPassword, issueSession,
-    sessionLifetime,
+    close: () => db.close(), snapshot, searchPeople, sendDirectMessage, commit, deleteActivityLog, importRecords, verifyPassword, setPassword, issueSession,
     session: token => token && getSession.get(hash(token), Date.now()),
     signOut: token => { if (token) revokeSession.run(hash(token)); }
   };
