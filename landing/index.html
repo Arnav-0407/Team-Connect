@@ -13,6 +13,7 @@
   <meta name="twitter:title" content="Team Connect | Give every project a home">
   <meta name="twitter:description" content="Keep project updates, team chat, and decisions together.">
   <link rel="stylesheet" href="/landing/styles.css">
+  <script src="/landing/theme.js" defer></script>
   <script src="/landing/landing.js" defer></script>
 </head>
 <body id="top" class="landing-page">
@@ -32,10 +33,11 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="wrap nav">
-      <a class="brand" href="#top"><span class="brand-monogram" aria-hidden="true">TC</span>Team Connect</a>
+      <a class="brand" href="#top"><svg class="brand-monogram" viewBox="0 0 78 52" width="34" height="23" aria-hidden="true" focusable="false"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg>Team Connect</a>
       <button class="icon-button menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open navigation" hidden><svg class="icon"><use href="#i-menu"/></svg></button>
       <nav class="nav-links" id="site-nav" aria-label="Main navigation">
         <a href="#features">Features</a><a href="#how">How it works</a>
+        <a href="#faq">FAQ's</a>
         <div class="feedback-nav">
           <a href="#feedback">Feedbacks</a>
           <details class="feedback-menu" hidden>
@@ -43,12 +45,10 @@
             <div class="feedback-menu-panel"><button type="button" id="open-feedback">Add Feedback</button></div>
           </details>
         </div>
-        <a href="#faq">FAQ</a>
-        <a class="mobile-access" href="/request-access/" data-source="navigation">Request access</a>
       </nav>
       <div class="nav-actions">
-        <a class="button primary small desktop-access" href="/request-access/" data-source="navigation">Request access</a>
-        <a class="button secondary small" href="/sign-in/">Sign in</a>
+        <a class="button secondary small" href="/request-access/" data-source="navigation">Manage Teams</a>
+        <a class="button secondary small" href="/sign-in/">Login</a>
       </div>
     </div>
   </header>
@@ -65,39 +65,39 @@
           <div class="workspace-stage">
             <div class="mock-window">
               <div class="mock-heading" aria-hidden="true">
-                <div class="mock-brand"><span class="mock-mark" aria-hidden="true">TC</span> TeamConnect</div>
+                <div class="mock-brand"><svg class="mock-mark" viewBox="0 0 78 52" width="24" height="16" aria-hidden="true" focusable="false"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg> TeamConnect</div>
                 <div class="mock-servers"><span>Server 1</span><span>Server 2</span><span>+</span></div>
               </div>
               <aside class="mock-sidebar" aria-hidden="true">
                 <div class="mock-label">Direct messages <span>+</span></div>
-                <div class="mock-person"><span>RM</span> Riley Morgan</div>
-                <div class="mock-person"><span>CB</span> Cameron Brooks</div>
-                <div class="mock-person"><span>AE</span> Avery Ellis</div>
+                <div class="mock-person"><span>PS</span> Parth Singhal</div>
+                <div class="mock-person"><span>YR</span> Yash Raitani</div>
+                <div class="mock-person"><span>KS</span> Khushita Surana</div>
                 <div class="mock-label">Text channels <span>+</span></div>
                 <div class="mock-channel mock-channel-active"># &nbsp; general</div>
                 <div class="mock-channel"># &nbsp; marketing</div>
                 <div class="mock-channel"># &nbsp; engineering</div>
                 <div class="mock-channel"># &nbsp; product</div>
                 <div class="mock-channel"># &nbsp; operations</div>
-                <div class="mock-person mock-profile"><span>ST</span> Sam Taylor</div>
+                <div class="mock-person mock-profile"><span>AS</span> Arnav Shaw</div>
               </aside>
               <div class="mock-main">
                 <div class="mock-conversation" role="group" aria-label="Fictional conversation">
                   <div class="mock-day"><span>Today</span></div>
                   <div class="mock-message mock-message-own">
-                    <strong>Sam Taylor</strong>
+                    <strong>Arnav Shaw</strong>
                     <p>What’s left before Friday’s demo?</p><time>10:12</time>
                   </div>
                   <div class="mock-message">
-                    <strong>Riley Morgan</strong>
+                    <strong>Parth Singhal</strong>
                     <p>The test build is ready for review.</p><time>10:14</time>
                   </div>
                   <div class="mock-message">
-                    <strong>Cameron Brooks</strong>
+                    <strong>Yash Raitani</strong>
                     <p>I’ll share the demo outline in #marketing.</p><time>10:16</time>
                   </div>
                   <div class="mock-message">
-                    <strong>Avery Ellis</strong>
+                    <strong>Khushita Surana</strong>
                     <p>I’ll check the demo flow and post any issues in #engineering.</p><time>10:18</time>
                   </div>
                 </div>
@@ -108,13 +108,6 @@
           </div>
           <figcaption>Workspace Area · Team Connect</figcaption>
         </figure>
-      </div>
-    </section>
-
-    <section class="proof" aria-labelledby="proof-title">
-      <div class="wrap">
-        <h2 id="proof-title">Illustrative teams and project types</h2>
-        <ul><li><svg class="icon"><use href="#i-grid"/></svg> Northline Product</li><li><svg class="icon"><use href="#i-hash"/></svg> Loomwell Design</li><li><svg class="icon"><use href="#i-chat"/></svg> Fieldgate Engineering</li><li><svg class="icon"><use href="#i-people"/></svg> Alderway Operations</li></ul>
       </div>
     </section>
 
@@ -131,7 +124,7 @@
       </div>
     </section>
 
-    <section class="section tinted" id="features" aria-labelledby="feature-title">
+    <section class="section" id="features" aria-labelledby="feature-title">
       <div class="wrap reveal">
         <div class="section-head"><p class="eyebrow">Features</p><h2 id="feature-title">Less searching. More moving forward.</h2><p class="section-copy">Keep conversations organized as projects grow and teammates join.</p></div>
         <div class="cards features">
@@ -156,14 +149,23 @@
       <div class="wrap reveal">
         <div class="section-head"><p class="eyebrow">Illustrative team scenarios</p><h2 id="quotes-title">What better coordination can look like.</h2></div>
         <div class="cards quotes">
-          <figure class="card quote"><blockquote>“When a decision changes, I want the next person to know where to look. A launch channel gives us that place.”</blockquote><figcaption><span><strong>Maya Chen</strong><small>Product lead</small></span></figcaption></figure>
-          <figure class="card quote"><blockquote>“Having the review in its own channel means I can go straight to the feedback when I’m ready to make changes.”</blockquote><figcaption><span><strong>Alex Rivera</strong><small>Design lead</small></span></figcaption></figure>
-          <figure class="card quote"><blockquote>“When someone joins a project midweek, I can point them to the updates they need to get started.”</blockquote><figcaption><span><strong>Jordan Ellis</strong><small>Operations manager</small></span></figcaption></figure>
+          <figure class="card quote">
+            <blockquote>“When a decision changes, I want the next person to know where to look. A launch channel gives us that place.”</blockquote>
+            <figcaption><span class="quote-avatar" aria-hidden="true">BSS</span><span><strong>B. Shravan Sarma</strong><small>Product lead</small></span></figcaption>
+          </figure>
+          <figure class="card quote">
+            <blockquote>“Having the review in its own channel means I can go straight to the feedback when I’m ready to make changes.”</blockquote>
+            <figcaption><span class="quote-avatar" aria-hidden="true">KD</span><span><strong>Kangana Dhamija</strong><small>Design lead</small></span></figcaption>
+          </figure>
+          <figure class="card quote">
+            <blockquote>“When someone joins a project midweek, I can point them to the updates they need to get started.”</blockquote>
+            <figcaption><span class="quote-avatar" aria-hidden="true">PPG</span><span><strong>Prisha P. Ghosh</strong><small>Operations manager</small></span></figcaption>
+          </figure>
         </div>
       </div>
     </section>
 
-    <section class="section tinted" id="faq" aria-labelledby="faq-title">
+    <section class="section" id="faq" aria-labelledby="faq-title">
       <div class="wrap">
         <h2 id="faq-title">FAQ</h2>
         <div class="faq-groups">
@@ -172,7 +174,7 @@
             <div class="faq-questions">
               <details>
                 <summary>What is TeamConnect, and how do I request access?</summary>
-                <p>TeamConnect keeps project conversations in shared workspaces. Select <strong>Request access</strong> in the top bar and enter your work email. The TeamConnect team will follow up with next steps.</p>
+                <p>TeamConnect keeps project conversations in shared workspaces. Select <strong>Manage Teams</strong> to create your company account, manage your team, and share invitations.</p>
               </details>
               <details>
                 <summary>How do I sign in to my workspace?</summary>
@@ -280,7 +282,7 @@
 
   <footer class="footer">
     <div class="wrap footer-grid">
-      <div><a class="brand" href="#top"><span class="brand-monogram" aria-hidden="true">TC</span>Team Connect</a><p>Project conversations in one place.</p></div>
+      <div><a class="brand" href="#top"><svg class="brand-monogram" viewBox="0 0 78 52" width="34" height="23" aria-hidden="true" focusable="false"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg>Team Connect</a><p>Project conversations in one place.</p></div>
       <div class="footer-contact">
         <!-- footer-contact-email -->
         <button class="icon-button theme-toggle" type="button" aria-label="Theme: system. Switch to light mode" hidden><svg class="icon"><use href="#i-sun"/></svg></button>
@@ -288,16 +290,8 @@
     </div>
     <div class="wrap footer-bottom">
       <p>© <span id="year">2026</span> Team Connect</p>
-      <div><a id="privacy-link" href="#privacy">Privacy Policy</a><a id="terms-link" href="#terms">Terms</a></div>
+      <div><a id="privacy-link" href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a><a id="terms-link" href="/terms/" target="_blank" rel="noopener">Terms</a></div>
     </div>
-    <section class="wrap legal" id="privacy" aria-labelledby="privacy-title">
-      <h2 id="privacy-title">Privacy Policy</h2>
-      <p>When you use the access form, Team Connect saves your email address, the date, and how you reached the form. The Team Connect operator uses these details to respond. Your feedback, rating, and any display name you submit appear publicly.</p>
-    </section>
-    <section class="wrap legal" id="terms" aria-labelledby="terms-title">
-      <h2 id="terms-title">Terms</h2>
-      <p>Submitting the access form asks the Team Connect operator to follow up. Workspace availability and agreement terms are confirmed before setup.</p>
-    </section>
   </footer>
   <a class="icon-button back-top" href="#top" aria-label="Back to top"><svg class="icon"><use href="#i-up"/></svg></a>
 </body>

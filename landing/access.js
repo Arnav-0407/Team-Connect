@@ -1,64 +1,479 @@
-const form = document.querySelector(".access-form");
-const email = form.elements.email;
-const submit = form.querySelector("button");
+const entry = document.querySelector("#team-entry");
+const accountForm = document.querySelector("#team-account-form");
+const companyField = document.querySelector("#company-field");
+const company = document.querySelector("#team-name");
+const email = document.querySelector("#work-email");
+const password = document.querySelector("#team-password");
+const passwordToggle = document.querySelector("#team-password-toggle");
+const passwordNote = document.querySelector("#team-password-note");
 const formError = document.querySelector("#form-error");
-const formSuccess = document.querySelector("#form-success");
+const accountSubmit = accountForm.querySelector('[type="submit"]');
+const modeSwitch = document.querySelector("#team-mode-switch");
+const dashboard = document.querySelector("#team-dashboard");
+const teamName = document.querySelector("#team-company-name");
+const deleteTeam = document.querySelector("#team-delete");
+const deleteDialog = document.querySelector("#team-delete-dialog");
+const deleteForm = document.querySelector("#team-delete-form");
+const deleteName = document.querySelector("#team-delete-name");
+const deleteConfirmation = document.querySelector("#team-delete-confirmation");
+const deleteError = document.querySelector("#team-delete-error");
+const deleteCancel = document.querySelector("#team-delete-cancel");
+const deleteSubmit = document.querySelector("#team-delete-submit");
+const addPerson = document.querySelector("#team-add-person");
+const memberPassword = document.querySelector("#member-password");
+const memberPasswordToggle = document.querySelector("#member-password-toggle");
+const inviteDialog = document.querySelector("#team-invitation-dialog");
+const inviteLink = document.querySelector("#team-invite-link");
+const inviteRecipient = document.querySelector("#team-invite-recipient");
+const copyStatus = document.querySelector("#team-copy-status");
+const pageStatus = document.querySelector("#team-page-status");
+const memberStatus = document.querySelector("#team-member-status");
+const config = globalThis.teamConnectConfig;
+const joinId = new URLSearchParams(location.search).get("join");
+const inviteId = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(joinId ?? "") ? joinId : null;
+const authRedirect = new URLSearchParams(location.hash.slice(1));
+const confirmingInvite = Boolean(config?.invitationAuth && (authRedirect.has("access_token") || authRedirect.has("error_code")));
+let mode = "";
+let accountId;
+let authClient;
+const authEvents = typeof BroadcastChannel === "function" ? new BroadcastChannel("team-connect-auth") : null;
 
-window.dataLayer = window.dataLayer || [];
-
-function clearFormError() {
-  email.removeAttribute("aria-invalid");
-  email.setAttribute("aria-describedby", "form-note");
-  formError.hidden = true;
+function showMessage(element, message) {
+  element.textContent = message;
+  element.hidden = !message;
 }
 
-function showFormError(message, fieldError) {
-  formError.hidden = false;
-  formError.textContent = message;
-  if (fieldError) {
-    email.setAttribute("aria-invalid", "true");
-    email.setAttribute("aria-describedby", "form-note form-error");
-    email.focus();
-  }
+function setMode(next) {
+  mode = next;
+  const signingIn = mode === "sign-in";
+  const creatingCompany = mode === "setup";
+  const settingPassword = mode === "join";
+  document.querySelector("#access-title").textContent = signingIn ? "Sign in to Manage Teams"
+    : creatingCompany ? "Create New Workspace For Your Company" : "Set Your Password";
+  companyField.hidden = !creatingCompany;
+  company.disabled = !creatingCompany;
+  document.querySelector("#team-email-label").textContent = creatingCompany ? "Owner Email"
+    : settingPassword ? "Confirm your email" : "Work email";
+  document.querySelector("#team-password-label").textContent = settingPassword ? "Set password" : "Password";
+  email.placeholder = creatingCompany ? "owner@company.com" : "name@company.com";
+  password.autocomplete = signingIn ? "current-password" : "new-password";
+  password.minLength = signingIn ? 0 : 12;
+  setPasswordVisible(password, passwordToggle, false);
+  passwordNote.hidden = signingIn;
+  accountSubmit.textContent = signingIn ? "Sign in" : creatingCompany ? "Start Team Setup" : "Set Password";
+  modeSwitch.hidden = settingPassword;
+  modeSwitch.textContent = signingIn ? (inviteId ? "Create an account to join" : "Create a new workspace")
+    : "Already have an account? Sign in";
+  showMessage(formError, "");
 }
 
-email.addEventListener("input", clearFormError);
-form.noValidate = true;
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  if (submit.disabled) return;
-  clearFormError();
-  formSuccess.hidden = true;
-  email.value = email.value.trim();
-  if (!email.validity.valid) {
-    showFormError("Enter a valid work email address.", true);
+async function request(path, body) {
+  const response = await fetch("/api/" + path, body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.message), { status: response.status, code: data.code });
+  return data;
+}
+
+function failureMessage(error) {
+  if (error?.code === "auth_member_delete_failed" || (error?.status && error.status < 500)) return error.message;
+  return "Team Connect couldn’t complete this request. Check your connection and try again.";
+}
+
+async function invitationAuth() {
+  if (authClient) return authClient;
+  await new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/js/supabase-sdk.js";
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.append(script);
+  });
+  const { url, publishableKey } = config.invitationAuth;
+  authClient = globalThis.supabase.createClient(url, publishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: true, flowType: "implicit" }
+  });
+  return authClient;
+}
+
+async function openTeam() {
+  authEvents?.postMessage("session-changed");
+  await loadDashboard();
+  if (inviteId) history.replaceState(null, "", location.pathname);
+  document.querySelector("#team-title").focus();
+}
+
+function openSignIn(status, invitationId) {
+  const url = new URL("/sign-in/", location.origin);
+  url.searchParams.set("invite", status);
+  if (invitationId) url.searchParams.set("join", invitationId);
+  location.replace(url.href);
+}
+
+async function acceptInvitation(session, id) {
+  await request("team-invitation-accept", { accessToken: session.access_token, invitationId: id });
+  openSignIn("ready");
+}
+
+async function signUpForInvitation(credentials) {
+  await request("team-invitation-check", { email: credentials.email, invitationId: inviteId });
+  const auth = await invitationAuth();
+  const { data, error } = await auth.auth.signUp({
+    ...credentials,
+    options: {
+      emailRedirectTo: new URL("/request-access/", location.origin).href,
+      data: { team_connect_invitation: inviteId }
+    }
+  });
+  if (error?.code === "user_already_exists" || error?.code === "email_exists" || data?.user?.identities?.length === 0) {
+    openSignIn("existing", inviteId);
     return;
   }
+  if (error) throw error;
+  if (data.session) await acceptInvitation(data.session, inviteId);
+  else openSignIn("confirm-email", inviteId);
+}
 
-  const source = form.elements.source.value;
-  const payload = { email: email.value, source };
-  submit.disabled = true;
-  submit.textContent = "Sending…";
+async function finishEmailConfirmation() {
+  if (authRedirect.has("error_code")) {
+    openSignIn("confirmation-issue");
+    return;
+  }
+  showMessage(pageStatus, "Confirming your invitation…");
+  let pending;
   try {
-    const response = await fetch(form.action, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000)
+    const auth = await invitationAuth();
+    const { data: { session }, error } = await auth.auth.getSession();
+    if (error) throw error;
+    pending = session?.user?.user_metadata?.team_connect_invitation;
+    if (typeof pending === "string") await acceptInvitation(session, pending);
+    else openSignIn("confirmation-issue");
+  } catch (error) {
+    if (pending && error.code === "invitation_unavailable") {
+      const url = new URL(location.pathname, location.origin);
+      url.searchParams.set("join", pending);
+      location.replace(url.href);
+    } else openSignIn("confirmation-issue", pending);
+  }
+}
+
+function memberRow(person, { pending = false, removable = false } = {}) {
+  const row = document.createElement("li");
+  const details = document.createElement("div");
+  const name = document.createElement("strong");
+  name.textContent = person.name;
+  details.append(name);
+  if (person.jobTitle) {
+    const title = document.createElement("small");
+    title.textContent = person.jobTitle;
+    details.append(title);
+  }
+  if (person.email) {
+    const address = document.createElement("small");
+    address.textContent = person.email;
+    details.append(address);
+  }
+  const role = document.createElement("span");
+  role.className = "team-role";
+  role.textContent = person.owner ? "Owner" : person.role;
+  row.append(details, role);
+  if (pending) {
+    row.dataset.invitationId = person.id;
+    const actions = document.createElement("span");
+    actions.className = "team-invitation-row-actions";
+    const button = document.createElement("button");
+    button.className = "button secondary small invitation-link-button";
+    button.type = "button";
+    button.textContent = "Share link";
+    button.setAttribute("aria-label", "Share invitation for " + person.name);
+    button.addEventListener("click", () => shareInvitation(person));
+    const revoke = document.createElement("button");
+    revoke.className = "button secondary small team-revoke-button";
+    revoke.type = "button";
+    revoke.textContent = "Revoke link";
+    revoke.setAttribute("aria-label", "Revoke invitation for " + person.name);
+    revoke.addEventListener("click", async () => {
+      if (!window.confirm(`Revoke the invitation for ${person.name}? The link will stop working.`)) return;
+      revoke.disabled = true;
+      showMessage(memberStatus, "");
+      try {
+        await request("team-invitations/revoke", { accountId, invitationId: person.id });
+        const invitations = document.querySelector("#team-invitations");
+        invitations.querySelector(`[data-invitation-id="${CSS.escape(person.id)}"]`)?.remove();
+        document.querySelector("#team-pending").hidden = !invitations.children.length;
+        document.querySelector("#team-title").focus();
+        showMessage(memberStatus, "Invitation revoked.");
+      } catch (error) {
+        showMessage(memberStatus, failureMessage(error));
+        revoke.disabled = false;
+      }
     });
-    const result = await response.json();
-    if (!response.ok) {
-      showFormError(result.message, response.status === 400);
+    actions.append(button, revoke);
+    row.append(actions);
+  }
+  if (removable) {
+    row.dataset.memberId = person.id;
+    const remove = document.createElement("button");
+    remove.className = "button secondary small team-remove-button";
+    remove.type = "button";
+    remove.textContent = "Remove member";
+    remove.setAttribute("aria-label", "Remove member " + person.name);
+    remove.addEventListener("click", async () => {
+      const consequence = person.supabaseAuth ? "This permanently deletes their Supabase Auth account."
+        : "They’ll lose access to this workspace.";
+      if (!window.confirm(`Remove ${person.name} from your team? ${consequence}`)) return;
+      remove.disabled = true;
+      showMessage(memberStatus, "");
+      try {
+        await request("team-members/remove", { accountId, memberId: person.id });
+        document.querySelector(`#team-members [data-member-id="${CSS.escape(person.id)}"]`)?.remove();
+        document.querySelector("#team-title").focus();
+        showMessage(memberStatus, "Member removed.");
+      } catch (error) {
+        showMessage(memberStatus, failureMessage(error));
+        remove.disabled = false;
+      }
+    });
+    row.append(remove);
+  }
+  return row;
+}
+
+async function loadDashboard() {
+  const team = await request("team");
+  accountId = team.accountId;
+  teamName.textContent = team.name;
+  const isOwner = team.members.some(person => person.id === accountId && person.owner);
+  deleteTeam.hidden = !isOwner;
+  document.querySelector("#team-members").replaceChildren(...team.members.map(person => memberRow(person, {
+    removable: team.canManage && person.id !== accountId && !person.owner && (isOwner || person.role === "Employee")
+  })));
+  document.querySelector("#team-invitations").replaceChildren(...team.invitations.map(person => memberRow(person, { pending: true })));
+  document.querySelector("#team-pending").hidden = !team.invitations.length;
+  addPerson.hidden = !team.canManage;
+  entry.hidden = true;
+  dashboard.hidden = false;
+}
+
+function shareInvitation(invitation) {
+  const direct = invitation.signIn === true;
+  const url = new URL(direct ? "/sign-in/" : "/request-access/", config.invitationSiteUrl || location.origin);
+  if (!direct) url.searchParams.set("join", invitation.id);
+  inviteLink.value = url.href;
+  inviteRecipient.textContent = invitation.email;
+  inviteDialog.querySelector(".invitation-status").textContent = direct ? "Account ready" : "Pending";
+  document.querySelector("#team-invite-note").textContent = direct
+    ? "Share this link and give your teammate their password separately."
+    : (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      ? "This link only works on this computer. Use the hosted Team Connect site to invite someone on another device."
+      : "This invitation link expires after seven days.");
+  document.querySelector("#team-invite-link-label").textContent = direct ? "Sign-in link" : "Invitation link";
+  copyStatus.textContent = "";
+  inviteDialog.showModal();
+  inviteLink.select();
+}
+
+modeSwitch.addEventListener("click", () => {
+  setMode(mode === "sign-in" ? (inviteId ? "join" : "setup") : "sign-in");
+  document.querySelector("#access-title").focus();
+});
+
+accountForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (accountSubmit.disabled) return;
+  showMessage(formError, "");
+  if (mode === "setup" && !company.value.trim()) {
+    showMessage(formError, "Enter a company name.");
+    company.focus();
+    return;
+  }
+  const credentials = { email: email.value.trim(), password: password.value };
+  accountSubmit.disabled = true;
+  modeSwitch.disabled = true;
+  try {
+    if (mode === "join" && config.invitationAuth) {
+      await signUpForInvitation(credentials);
       return;
     }
-    form.reset();
-    formSuccess.hidden = false;
-    formSuccess.textContent = result.message;
-    window.dataLayer.push({ event: "access_request_submitted", source });
-  } catch {
-    showFormError("We couldn’t send your request. Check your connection and try again.", false);
+    if (mode === "sign-in") await request("sign-in", { ...credentials, invitationId: inviteId });
+    else await request("team-sign-up", {
+      ...credentials,
+      companyName: inviteId ? undefined : company.value.trim(),
+      invitationId: inviteId
+    });
+    await openTeam();
+  } catch (error) {
+    if (inviteId && error.code === "invitation_unavailable") location.reload();
+    else showMessage(formError, failureMessage(error));
   } finally {
-    submit.disabled = false;
-    submit.textContent = "Request access";
+    password.value = "";
+    setPasswordVisible(password, passwordToggle, false);
+    accountSubmit.disabled = false;
+    modeSwitch.disabled = false;
   }
 });
+
+function setPasswordVisible(input, toggle, visible) {
+  input.type = visible ? "text" : "password";
+  const label = visible ? "Hide password" : "Show password";
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+}
+
+passwordToggle.addEventListener("click", () => setPasswordVisible(password, passwordToggle, password.type === "password"));
+memberPasswordToggle.addEventListener("click", () => setPasswordVisible(memberPassword, memberPasswordToggle, memberPassword.type === "password"));
+addPerson.addEventListener("reset", () => setPasswordVisible(memberPassword, memberPasswordToggle, false));
+
+addPerson.addEventListener("submit", async event => {
+  event.preventDefault();
+  const submit = addPerson.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  const feedback = document.querySelector("#team-invite-error");
+  showMessage(feedback, "");
+  const fields = new FormData(addPerson);
+  submit.disabled = true;
+  try {
+    const invitation = await request("team-invitations", {
+      accountId,
+      name: fields.get("fullName"),
+      email: fields.get("email"),
+      role: fields.get("role"),
+      jobTitle: fields.get("jobTitle"),
+      password: memberPassword.disabled ? undefined : memberPassword.value || undefined
+    });
+    addPerson.reset();
+    shareInvitation({ ...invitation, email: fields.get("email").trim() });
+    await loadDashboard();
+  } catch (error) {
+    showMessage(feedback, failureMessage(error));
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.querySelector("#team-copy-link").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(inviteLink.value);
+    copyStatus.textContent = "Link copied.";
+  } catch {
+    inviteLink.select();
+    copyStatus.textContent = "Select and copy the link to share it.";
+  }
+});
+
+function leaveDashboard(next, message = "") {
+  accountId = undefined;
+  document.querySelector("#team-members").replaceChildren();
+  document.querySelector("#team-invitations").replaceChildren();
+  showMessage(memberStatus, "");
+  dashboard.hidden = true;
+  entry.hidden = false;
+  addPerson.reset();
+  accountForm.reset();
+  accountSubmit.disabled = false;
+  setMode(next);
+  showMessage(pageStatus, message);
+  document.querySelector("#access-title").focus();
+}
+
+deleteTeam.addEventListener("click", () => {
+  deleteForm.reset();
+  deleteName.textContent = teamName.textContent;
+  deleteSubmit.disabled = true;
+  showMessage(deleteError, "");
+  deleteDialog.showModal();
+});
+
+deleteConfirmation.addEventListener("input", () => {
+  deleteSubmit.disabled = deleteConfirmation.value.trim() !== deleteName.textContent;
+  showMessage(deleteError, "");
+});
+
+deleteCancel.addEventListener("click", () => deleteDialog.close());
+deleteDialog.addEventListener("cancel", event => {
+  if (deleteCancel.disabled) event.preventDefault();
+});
+
+deleteForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (deleteSubmit.disabled) return;
+  deleteSubmit.disabled = deleteCancel.disabled = deleteConfirmation.disabled = true;
+  showMessage(deleteError, "");
+  try {
+    await request("team/delete", { accountId, confirmation: deleteConfirmation.value });
+    deleteDialog.close();
+    authEvents?.postMessage("session-changed");
+    if (inviteId) {
+      location.replace(location.pathname);
+      return;
+    }
+    leaveDashboard("setup", "Team deleted.");
+  } catch (error) {
+    showMessage(deleteError, failureMessage(error));
+  } finally {
+    deleteSubmit.disabled = deleteCancel.disabled = deleteConfirmation.disabled = false;
+  }
+});
+
+document.querySelector("#team-sign-out").addEventListener("click", async event => {
+  event.currentTarget.disabled = true;
+  try {
+    await request("sign-out", {});
+    authEvents?.postMessage("session-changed");
+    leaveDashboard(inviteId ? "join" : "sign-in");
+  } catch {
+    showMessage(pageStatus, "Couldn’t sign out. Check your connection and try again.");
+  } finally {
+    document.querySelector("#team-sign-out").disabled = false;
+  }
+});
+
+async function initTeamPage() {
+  if (config?.backend !== "sqlite") {
+    showMessage(pageStatus, "Manage Teams uses the Team Connect SQLite server.");
+    return;
+  }
+  if (config.invitationAuth) {
+    document.querySelector("#team-add-note").textContent = "Your teammate will choose their password when they open the invitation.";
+    document.querySelector('label[for="member-password"]').hidden = true;
+    memberPassword.closest(".team-password-field").hidden = true;
+    document.querySelector("#member-password-hint").hidden = true;
+    memberPassword.disabled = true;
+  }
+  if (confirmingInvite) {
+    await finishEmailConfirmation();
+    return;
+  }
+  if (config.invitationAuth && inviteId) {
+    setMode("join");
+    entry.hidden = false;
+    accountSubmit.disabled = false;
+    showMessage(pageStatus, "");
+    return;
+  }
+  try {
+    await loadDashboard();
+    showMessage(pageStatus, inviteId ? "Sign out to continue with this invitation, or open it in a private browser window." : "");
+    return;
+  } catch (error) {
+    if (error.status !== 401) {
+      showMessage(pageStatus, "Couldn’t connect to Team Connect. Reload this page to try again.");
+      return;
+    }
+    setMode(inviteId ? "join" : "setup");
+    entry.hidden = false;
+    accountSubmit.disabled = false;
+  }
+  showMessage(pageStatus, "");
+}
+
+authEvents?.addEventListener("message", () => location.reload());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !dashboard.hidden) {
+    void loadDashboard().catch(() => { /* A later refresh can update the member list. */ });
+  }
+});
+void initTeamPage();

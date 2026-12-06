@@ -31,28 +31,6 @@ document.addEventListener("keydown", event => {
 });
 desktop.addEventListener("change", () => setMenu(false));
 
-const theme = document.querySelector(".theme-toggle");
-const themes = ["system", "light", "dark"];
-let savedTheme;
-try { savedTheme = localStorage.getItem("team-connect-theme"); } catch {}
-let currentTheme = themes.includes(savedTheme) ? savedTheme : "system";
-
-function applyTheme() {
-  const next = themes[(themes.indexOf(currentTheme) + 1) % themes.length];
-  if (currentTheme === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = currentTheme;
-  theme.setAttribute("aria-label", `Theme: ${currentTheme}. Switch to ${next} mode`);
-  theme.title = `Theme: ${currentTheme}`;
-}
-
-theme.addEventListener("click", () => {
-  currentTheme = themes[(themes.indexOf(currentTheme) + 1) % themes.length];
-  applyTheme();
-  try { localStorage.setItem("team-connect-theme", currentTheme); } catch {}
-});
-applyTheme();
-theme.hidden = false;
-
 const workspaceStage = document.querySelector(".workspace-stage");
 const workspaceTilt = matchMedia("(min-width: 48rem) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
 let tiltFrame = 0;

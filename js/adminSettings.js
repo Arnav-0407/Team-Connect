@@ -402,16 +402,10 @@ function dataSettings() {
   const footer = node("footer", "privacy-footer");
   for (const [key, title] of [["terms", "Terms & Conditions"], ["privacy", "Privacy Policy"]]) {
     const row = node("div", "privacy-document");
-    const url = cloudConfig?.privacyDocuments?.[key];
-    const view = node(url ? "a" : "button", "button secondary", "View");
-    if (url) {
-      view.href = url;
-      view.target = "_blank";
-      view.rel = "noopener noreferrer";
-    } else {
-      view.type = "button";
-      view.addEventListener("click", () => { $("#admin-status").textContent = `${title} hasn’t been published for this workspace.`; });
-    }
+    const view = node("a", "button secondary", "View");
+    view.href = cloudConfig?.privacyDocuments?.[key] || `/${key}/`;
+    view.target = "_blank";
+    view.rel = "noopener noreferrer";
     view.setAttribute("aria-label", "View " + title);
     row.append(node("span", "", title), view);
     footer.append(row);

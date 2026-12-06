@@ -4,11 +4,12 @@ const { dirname, resolve } = require("node:path");
 const { openDatabase, AppError } = require("./database.cjs");
 const { createAccessRequests, landingConfig, renderLanding, messages: accessMessages } = require("./landing.cjs");
 const { createFeedback, renderFeedback, feedbackMessages } = require("./feedback.cjs");
+const { createInvitationAuth, createInvitationMailer } = require("./invitation-services.cjs");
 
 const root = resolve(__dirname, "..");
 // Use a new name so browsers cannot resume cookies issued with a persistent lifetime.
 const cookieName = "team_connect_browser_session";
-const types = { html: "text/html", js: "text/javascript", css: "text/css" };
+const types = { html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml" };
 
 function sendJson(response, status, data, headers = {}) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers });
@@ -36,7 +37,7 @@ async function jsonBody(request) {
 function backendConfig(env) {
   const url = env.SUPABASE_URL;
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY;
-  const mode = env.TEAM_CONNECT_BACKEND ?? (url || publishableKey ? "supabase" : "sqlite");
+  const mode = env.TEAM_CONNECT_BACKEND ?? "sqlite";
   const config = { backend: mode };
   for (const [key, variable] of [["terms", "TEAM_CONNECT_TERMS_URL"], ["privacy", "TEAM_CONNECT_PRIVACY_URL"]]) {
     if (!env[variable]) continue;
@@ -45,8 +46,8 @@ function backendConfig(env) {
     if (link?.protocol !== "https:" || link.username || link.password) throw new Error(variable + " must be an HTTPS URL.");
     (config.privacyDocuments ??= {})[key] = link.href;
   }
-  if (mode === "sqlite") return config;
-  if (mode !== "supabase") throw new Error("TEAM_CONNECT_BACKEND must be supabase or sqlite.");
+  if (mode !== "sqlite" && mode !== "supabase") throw new Error("TEAM_CONNECT_BACKEND must be supabase or sqlite.");
+  if (mode === "sqlite" && !url && !publishableKey) return config;
   let project;
   try { project = new URL(url); } catch {}
   if (!project || project.protocol !== "https:" || !project.hostname.endsWith(".supabase.co") ||
@@ -55,7 +56,8 @@ function backendConfig(env) {
       publishableKey === "sb_publishable_your_key_here") {
     throw new Error("Set the Supabase project URL and publishable key in .env.");
   }
-  return { ...config, url: project.origin, publishableKey };
+  const auth = { url: project.origin, publishableKey };
+  return mode === "sqlite" ? { ...config, invitationAuth: auth } : { ...config, ...auth };
 }
 
 const browserConfigSource = config => "globalThis.teamConnectConfig = " + JSON.stringify(config) + ";\n";
@@ -63,10 +65,15 @@ const supabaseSdkFile = () => resolve(dirname(require.resolve("@supabase/supabas
 
 function createTeamConnectServer({
   filename, origin, config = { backend: "sqlite" }, landing = {},
+  invitationMail = {}, supabaseSecretKey, fetchProvider = fetch,
   accessFilename = resolve(root, ".data/access-requests.sqlite"),
   feedbackFilename = resolve(root, ".data/feedback.sqlite")
 } = {}) {
   const db = config.backend === "sqlite" ? openDatabase(filename) : null;
+  const invitationAuth = createInvitationAuth(config.invitationAuth, fetchProvider, supabaseSecretKey);
+  const siteUrl = landing.url || origin;
+  const sendInvitationEmail = invitationAuth && createInvitationMailer({ ...invitationMail, siteUrl }, fetchProvider);
+  const publicConfig = { ...config, ...(siteUrl?.startsWith("https://") && { invitationSiteUrl: siteUrl }) };
   const accessRequests = createAccessRequests(accessFilename);
   const feedback = createFeedback(feedbackFilename);
   const secure = origin?.startsWith("https://");
@@ -93,9 +100,16 @@ function createTeamConnectServer({
       entry.count += 1;
       attempts.set(key, entry);
       if (entry.count > (key.startsWith("ip:") ? 30 : 12)) {
-        throw new AppError(429, "Too many sign-in attempts. Wait a minute and try again.");
+        throw new AppError(429, "Too many attempts. Wait a minute and try again.");
       }
     }
+  }
+
+  async function finishInvitation(invitationId, user) {
+    if (!user?.email_confirmed_at || typeof user.id !== "string" || typeof user.email !== "string") {
+      throw new AppError(403, "Confirm your email before joining the team.");
+    }
+    return db.signUp({ email: user.email, invitationId }, user.id);
   }
 
   async function api(request, response, pathname) {
@@ -114,6 +128,32 @@ function createTeamConnectServer({
     if (request.method === "GET" && pathname === "/api/session") {
       return sendJson(response, 200, { session: account ? session(account) : null });
     }
+    if (invitationAuth && request.method === "POST" && pathname === "/api/team-invitation-check") {
+      const fields = await jsonBody(request);
+      db.checkInvitation(fields?.invitationId, fields?.email);
+      return sendJson(response, 200, {});
+    }
+    if (invitationAuth && request.method === "POST" && pathname === "/api/team-invitation-accept") {
+      const fields = await jsonBody(request);
+      if (typeof fields?.accessToken !== "string" || fields.accessToken.length > 8192) {
+        throw new AppError(400, "Sign in to accept this invitation.");
+      }
+      const identity = await invitationAuth.user(fields.accessToken);
+      const { affected } = await finishInvitation(fields.invitationId, identity);
+      pushUpdates(affected);
+      return sendJson(response, 200, {});
+    }
+    if (request.method === "POST" && pathname === "/api/team-sign-up") {
+      if (account) throw new AppError(409, "Sign out before creating another account.");
+      const fields = await jsonBody(request);
+      if (invitationAuth && fields?.invitationId != null) throw new AppError(409, "Open your invitation to set your password through Supabase Auth.");
+      const email = typeof fields?.email === "string" ? fields.email.trim().toLowerCase().slice(0, 254) : "";
+      throttleLogin(request, email);
+      const { id, affected } = await db.signUp(fields);
+      const newToken = db.issueSession(id);
+      pushUpdates(affected);
+      return sendJson(response, 201, { session: session({ id }) }, { "Set-Cookie": sessionCookie(newToken) });
+    }
     if (signIn) {
       const fields = await jsonBody(request);
       if (!fields || typeof fields.email !== "string" || fields.email.length > 254 ||
@@ -122,7 +162,24 @@ function createTeamConnectServer({
       }
       const email = fields.email.trim().toLowerCase();
       throttleLogin(request, email);
-      const match = await db.verifyPassword(email, fields.password);
+      const authUserId = db.authUserForEmail(email);
+      const canJoin = invitationAuth && authUserId === undefined &&
+        (fields.invitationId != null || (!account && db.hasPendingInvitationForEmail(email)));
+      let match;
+      if (invitationAuth && (authUserId || canJoin)) {
+        const authentication = await invitationAuth.signIn(email, fields.password);
+        if (authUserId && authentication?.user?.id === authUserId) {
+          match = db.accountForAuthUser(authUserId);
+        } else if (canJoin && authentication?.user) {
+          const invitationId = fields.invitationId ?? authentication.user.user_metadata?.team_connect_invitation;
+          if (fields.invitationId != null || db.hasActiveInvitation(invitationId)) {
+            match = await finishInvitation(invitationId, authentication.user);
+            pushUpdates(match.affected);
+          }
+        }
+      } else {
+        match = await db.verifyPassword(email, fields.password);
+      }
       if (!match) throw new AppError(401, "The email or password is incorrect.", "invalid_credentials");
       attempts.delete("email:" + email);
       db.signOut(token);
@@ -137,6 +194,67 @@ function createTeamConnectServer({
       return sendJson(response, 200, {}, { "Set-Cookie": sessionCookie("") });
     }
     if (!account) throw new AppError(401, "Sign in to Team Connect.");
+    if (request.method === "GET" && pathname === "/api/team") {
+      return sendJson(response, 200, db.team(account));
+    }
+    if (request.method === "POST" && pathname === "/api/team/delete") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current || fields?.accountId !== current.id) {
+        throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
+      }
+      db.deleteTeam(current, fields.confirmation);
+      pushUpdates();
+      return sendJson(response, 200, {}, { "Set-Cookie": sessionCookie("") });
+    }
+    if (request.method === "POST" && pathname === "/api/team-members/remove") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current || fields?.accountId !== current.id) {
+        throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
+      }
+      pushUpdates(await db.removeMember(current, fields.memberId, invitationAuth?.deleteUser));
+      return sendJson(response, 200, {});
+    }
+    if (request.method === "POST" && pathname === "/api/team-invitations") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current || fields?.accountId !== current.id) {
+        throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
+      }
+      if (invitationAuth && fields.password !== undefined && fields.password !== "") {
+        throw new AppError(400, "Send a signup link so your teammate can choose their password through Supabase Auth.");
+      }
+      const { affected, ...invitation } = await db.invitePerson(current, fields, token);
+      if (affected) pushUpdates(affected);
+      return sendJson(response, 201, invitation);
+    }
+    if (request.method === "POST" && pathname === "/api/team-invitations/revoke") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current || fields?.accountId !== current.id) {
+        throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
+      }
+      db.revokeInvitation(current, fields.invitationId);
+      return sendJson(response, 200, {});
+    }
+    if (request.method === "POST" && pathname === "/api/team-invitations/send") {
+      const fields = await jsonBody(request);
+      const current = db.session(token);
+      if (!current || fields?.accountId !== current.id) {
+        throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
+      }
+      const invitation = db.invitationForEmail(current, fields.invitationId);
+      if (!invitation.email_sent_at) {
+        if (!sendInvitationEmail) {
+          throw new AppError(409, "Direct email isn’t set up yet. Copy the link to share it.");
+        }
+        throttleLogin(request, "invite:" + current.id);
+        await sendInvitationEmail(invitation);
+        db.markInvitationSent(invitation.id, Date.now());
+      }
+      return sendJson(response, 200, { message: "Invitation sent by email." });
+    }
     if (request.method === "POST" && pathname === "/api/password") {
       const fields = await jsonBody(request);
       const current = db.session(token);
@@ -148,10 +266,22 @@ function createTeamConnectServer({
           typeof fields.newPassword !== "string" || fields.newPassword.length > 1024) {
         throw new AppError(400, "Enter your current and new passwords.");
       }
+      if (fields.newPassword.length < 12) throw new AppError(400, "Use a password of at least 12 characters.");
       throttleLogin(request, current.email);
-      const verified = await db.verifyPassword(current.email, fields.oldPassword);
-      if (!verified) throw new AppError(403, "The current password is incorrect.", "invalid_credentials");
-      await db.setPassword(current.id, fields.newPassword, null, verified.password_hash);
+      if (current.auth_user_id) {
+        const authentication = await invitationAuth?.signIn(current.email, fields.oldPassword);
+        if (authentication?.user?.id !== current.auth_user_id) {
+          throw new AppError(403, "The current password is incorrect.", "invalid_credentials");
+        }
+        if (!await invitationAuth.changePassword(authentication.access_token, fields.newPassword)) {
+          throw new AppError(400, "Supabase Auth didn’t accept the new password.");
+        }
+        db.revokeSessions(current.id);
+      } else {
+        const verified = await db.verifyPassword(current.email, fields.oldPassword);
+        if (!verified) throw new AppError(403, "The current password is incorrect.", "invalid_credentials");
+        await db.setPassword(current.id, fields.newPassword, null, verified.password_hash);
+      }
       pushUpdates();
       const newToken = db.issueSession(current.id);
       return sendJson(response, 200, { session: session(current) }, { "Set-Cookie": sessionCookie(newToken) });
@@ -243,9 +373,9 @@ function createTeamConnectServer({
       }
       if (pathname === "/js/backendConfig.js") {
         response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
-        return response.end(request.method === "HEAD" ? undefined : browserConfigSource(config));
+        return response.end(request.method === "HEAD" ? undefined : browserConfigSource(publicConfig));
       }
-      if (pathname === "/js/supabase-sdk.js" && config.backend === "supabase") {
+      if (pathname === "/js/supabase-sdk.js" && (config.backend === "supabase" || invitationAuth)) {
         const body = request.method === "HEAD" ? undefined : await readFile(supabaseSdkFile());
         response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" });
         return response.end(body);
@@ -254,26 +384,36 @@ function createTeamConnectServer({
         response.writeHead(308, { Location: "/" + url.search });
         return response.end();
       }
-      if (pathname === "/request-access" || pathname === "/workspace-preview") {
+      if (["/request-access", "/workspace-preview", "/privacy", "/terms"].includes(pathname)) {
         response.writeHead(308, { Location: pathname + "/" + url.search });
         return response.end();
       }
       const isAccessPage = ["/request-access/", "/request-access/index.html"].includes(pathname);
-      if (pathname === "/" || isAccessPage) {
-        const templateFile = isAccessPage ? "landing/request-access/landing.html" : "landing/index.html";
-        const template = await readFile(resolve(root, templateFile), "utf8");
-        const status = url.searchParams.get(isAccessPage ? "access" : "feedback");
-        let html = renderLanding(template, {
-          ...(isAccessPage ? {} : landing), privacyDocuments: config.privacyDocuments, status: isAccessPage ? status : null
+      if (isAccessPage && url.searchParams.has("join") && !db?.hasActiveInvitation(url.searchParams.get("join"))) {
+        const body = request.method === "HEAD" ? undefined : await readFile(resolve(root, "landing/invitation-not-found.html"));
+        response.writeHead(404, {
+          "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"
         });
-        if (!isAccessPage && request.method === "GET") html = renderFeedback(html, feedback.recent(), status);
+        return response.end(body);
+      }
+      const legalPage = pathname.match(/^\/(privacy|terms)\/(?:index\.html)?$/)?.[1];
+      if (pathname === "/" || isAccessPage || legalPage) {
+        const templateFile = legalPage ? `landing/${legalPage}/index.html`
+          : isAccessPage ? "landing/request-access/landing.html" : "landing/index.html";
+        const template = await readFile(resolve(root, templateFile), "utf8");
+        const status = legalPage ? null : url.searchParams.get(isAccessPage ? "access" : "feedback");
+        let html = renderLanding(template, {
+          ...(isAccessPage ? {} : legalPage ? { contact: landing.contact } : landing), privacyDocuments: config.privacyDocuments, status: isAccessPage ? status : null
+        });
+        if (pathname === "/" && request.method === "GET") html = renderFeedback(html, feedback.recent(), status);
         response.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": status ? "no-store" : "no-cache"
         });
         return response.end(request.method === "HEAD" ? undefined : html);
       }
-      const isLandingAsset = /^\/landing\/(?:styles\.css|(?:landing|access)\.js)$/.test(pathname);
+      const isLandingAsset = pathname === "/landing/assets/workspace-brand.svg"
+        || /^\/landing\/(?:styles\.css|(?:landing|access|theme)\.js)$/.test(pathname);
       const isPreview = ["/workspace-preview/", "/workspace-preview/index.html"].includes(pathname);
       const isSignIn = ["/sign-in", "/sign-in/", "/sign-in/index.html"].includes(pathname);
       const asset = isPreview ? "/landing/workspace-preview/workspace.html" : isSignIn ? "/index.html" : pathname;
@@ -315,6 +455,8 @@ if (require.main === module) {
   if (origin && new URL(origin).origin !== origin) throw new Error("TEAM_CONNECT_ORIGIN must be an origin without a trailing slash.");
   const server = createTeamConnectServer({
     origin, config, landing: landingConfig(process.env),
+    supabaseSecretKey: process.env.SUPABASE_SECRET_KEY,
+    invitationMail: { key: process.env.RESEND_API_KEY, from: process.env.TEAM_CONNECT_INVITE_FROM },
     accessFilename: process.env.TEAM_CONNECT_ACCESS_DB, feedbackFilename: process.env.TEAM_CONNECT_FEEDBACK_DB
   });
   server.listen(port, host, () => console.log("Team Connect (" + config.backend + ") listening at " + (origin || `http://${host}:${port}`)));

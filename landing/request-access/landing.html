@@ -4,31 +4,132 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Request access | Team Connect</title>
+  <meta name="referrer" content="no-referrer">
+  <title>Manage Teams | Team Connect</title>
   <link rel="stylesheet" href="/landing/styles.css">
+  <script src="/landing/theme.js" defer></script>
+  <script src="/js/backendConfig.js" defer></script>
   <script src="/landing/access.js" defer></script>
 </head>
-<body>
+<body class="team-setup-page">
   <header class="topbar">
     <div class="wrap nav">
-      <a class="brand" href="/"><span class="brand-monogram" aria-hidden="true">TC</span>Team Connect</a>
+      <a class="brand" href="/"><svg class="brand-monogram" viewBox="0 0 78 52" width="34" height="23" aria-hidden="true" focusable="false"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg>Team Connect</a>
     </div>
   </header>
-  <main class="section closing" id="access" aria-labelledby="access-title">
+  <main class="section closing" id="access">
     <div class="wrap closing-grid">
-      <div>
-        <h1 id="access-title">Request access</h1>
-        <p>Leave your work email and we’ll follow up with availability and next steps for your team.</p>
-      </div>
-      <form class="access-form" action="/api/access-requests" method="post">
-        <label for="work-email">Work email</label>
-        <input id="work-email" name="email" type="email" autocomplete="email" placeholder="you@company.com" maxlength="254" aria-describedby="form-note" required>
-        <input type="hidden" name="source" value="navigation">
-        <button class="button primary" type="submit">Request access</button>
-        <p id="form-note">We’ll use your email to respond to this request. <a href="/#privacy" data-privacy>Privacy Policy</a></p>
-        <p id="form-error" role="alert" hidden></p>
-        <p id="form-success" role="status" hidden></p>
-      </form>
+      <noscript><p>Enable JavaScript to set up or manage a Team Connect workspace.</p></noscript>
+      <p class="team-page-status" id="team-page-status" role="status">Loading team setup…</p>
+      <section id="team-entry" class="team-entry" aria-labelledby="access-title" hidden>
+        <h1 id="access-title" tabindex="-1">Create New Workspace For Your Company</h1>
+        <form class="access-form" id="team-account-form" method="post">
+          <div class="team-company-field" id="company-field">
+            <label for="team-name">Company Name</label>
+            <input id="team-name" type="text" autocomplete="organization" maxlength="80" required>
+          </div>
+          <label for="work-email" id="team-email-label">Owner Email</label>
+          <input id="work-email" type="email" autocomplete="username" placeholder="owner@company.com" maxlength="254" required>
+          <label for="team-password" id="team-password-label">Password</label>
+          <div class="team-password-field">
+            <input id="team-password" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="team-password-note" required>
+            <button class="team-password-toggle" id="team-password-toggle" type="button" aria-label="Show password" aria-controls="team-password" title="Show password">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+                <circle cx="12" cy="12" r="2.5"/>
+                <path class="team-password-slash" d="M4 4l16 16"/>
+              </svg>
+            </button>
+          </div>
+          <p id="team-password-note">Use at least 12 characters.</p>
+          <button class="button primary" type="submit" disabled>Start Team Setup</button>
+          <p id="form-error" role="alert" hidden></p>
+          <p id="form-success" role="status" hidden></p>
+          <button class="team-mode-switch" id="team-mode-switch" type="button">Already have an account? Sign in</button>
+        </form>
+      </section>
+      <section id="team-dashboard" class="team-dashboard" aria-labelledby="team-title" hidden>
+        <div class="team-dashboard-heading">
+          <h1 id="team-title" tabindex="-1">Manage Teams · <span id="team-company-name"></span></h1>
+          <div class="team-dashboard-actions">
+            <button class="button secondary small" id="team-sign-out" type="button">Sign out</button>
+            <button class="button small team-delete-button" id="team-delete" type="button" hidden>Delete team</button>
+          </div>
+        </div>
+        <div class="team-dashboard-grid">
+          <section class="team-panel" aria-label="Team members">
+            <ul class="team-members" id="team-members"></ul>
+            <section id="team-pending" aria-labelledby="team-pending-title" hidden>
+              <h3 id="team-pending-title">Pending invitations</h3>
+              <ul class="team-members" id="team-invitations"></ul>
+            </section>
+            <p id="team-member-status" class="team-member-status" role="status" hidden></p>
+          </section>
+          <form class="team-panel access-form" id="team-add-person" method="post" aria-labelledby="team-add-title" hidden>
+            <h2 id="team-add-title">Add a person</h2>
+            <p id="team-add-note">Set a password to give your teammate a direct login link, or leave it blank so they can set their own.</p>
+            <label for="member-name">Full name</label>
+            <input id="member-name" name="fullName" type="text" maxlength="60" required>
+            <label for="member-email">Work email</label>
+            <input id="member-email" name="email" type="email" maxlength="254" required>
+            <div class="team-invite-fields">
+              <div class="team-invite-field">
+                <label for="member-role">Role</label>
+                <div class="team-role-select">
+                  <select id="member-role" name="role">
+                    <option>Employee</option>
+                    <option>Workspace Admin</option>
+                  </select>
+                </div>
+              </div>
+              <div class="team-invite-field">
+                <label for="member-job-title">Job title</label>
+                <input id="member-job-title" name="jobTitle" type="text" autocomplete="organization-title" maxlength="80" placeholder="Optional">
+              </div>
+            </div>
+            <label for="member-password">Set password <span class="team-field-optional">(optional)</span></label>
+            <div class="team-password-field">
+              <input id="member-password" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" minlength="12" maxlength="1024" aria-describedby="member-password-hint">
+              <button class="team-password-toggle" id="member-password-toggle" type="button" aria-label="Show password" aria-controls="member-password" title="Show password">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+                  <circle cx="12" cy="12" r="2.5"/>
+                  <path class="team-password-slash" d="M4 4l16 16"/>
+                </svg>
+              </button>
+            </div>
+            <p id="member-password-hint">Use at least 12 characters. Share the password separately from the link.</p>
+            <button class="button secondary team-invite-submit" type="submit">Create invitation</button>
+            <p id="team-invite-error" role="alert" hidden></p>
+          </form>
+        </div>
+        <dialog class="team-panel team-invitation-dialog" id="team-delete-dialog" aria-labelledby="team-delete-title" aria-describedby="team-delete-description">
+          <form class="team-delete-form" id="team-delete-form" method="dialog">
+            <h2 id="team-delete-title">Delete this team?</h2>
+            <p id="team-delete-description">This permanently deletes the workspace, its chats, and pending invitations. Everyone on the team loses access.</p>
+            <label for="team-delete-confirmation">Type <strong id="team-delete-name"></strong> to confirm</label>
+            <input id="team-delete-confirmation" type="text" autocomplete="off" maxlength="80" required>
+            <p id="team-delete-error" role="alert" hidden></p>
+            <div class="team-invitation-actions">
+              <button class="button secondary small" id="team-delete-cancel" type="button" autofocus>Cancel</button>
+              <button class="button small team-delete-button" id="team-delete-submit" type="submit" disabled>Delete team</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog class="team-panel team-invitation-dialog" id="team-invitation-dialog" aria-labelledby="team-invitation-title">
+          <form method="dialog">
+            <h2 id="team-invitation-title"><span class="invitation-status">Pending</span> · <span id="team-invite-recipient"></span></h2>
+            <p id="team-invite-note">This invitation link expires after seven days</p>
+            <label id="team-invite-link-label" for="team-invite-link">Invitation link</label>
+            <input id="team-invite-link" type="url" readonly>
+            <div class="team-invitation-actions">
+              <button class="button secondary small invitation-link-button" id="team-copy-link" type="button">Copy link</button>
+              <button class="button secondary small" type="submit">Done</button>
+            </div>
+            <p role="status" id="team-copy-status"></p>
+          </form>
+        </dialog>
+      </section>
     </div>
   </main>
 </body>

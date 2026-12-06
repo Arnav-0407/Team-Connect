@@ -106,8 +106,8 @@ function createCloudWorkspace() {
         } catch { /* The next revision or reconnect will recheck the session. */ }
       });
     },
-    async signIn(email, password) {
-      const result = await request("sign-in", { email, password });
+    async signIn(email, password, invitationId) {
+      const result = await request("sign-in", { email, password, invitationId });
       authEvents?.postMessage("session-changed");
       return result;
     },

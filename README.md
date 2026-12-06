@@ -1,16 +1,34 @@
 # Team Connect
 
-Team Connect uses Supabase for sign-in, shared history, and live chat when `.env` contains a project URL and publishable key. The previous SQLite server remains available for importing old history or running locally. Use Node.js 24 or newer.
+Team Connect uses SQLite for accounts, company workspaces, and live chat by default. Use Node.js 24 or newer. Existing Supabase chat deployments can still opt in to their backend explicitly.
 
 ## Run the landing page
 
-Run `npm ci` and `npm start`, then open [Team Connect](http://127.0.0.1:8000/). The landing page opens first. Select **Sign in** at the top right to open the [workspace login](http://127.0.0.1:8000/sign-in/). The landing page uses plain HTML, CSS, and JavaScript. Run it through the Node server for the access form.
+Run `npm ci` and `npm start`, then open [Team Connect](http://127.0.0.1:8000/). The landing page opens first. Select **Login** at the top right to open the [workspace login](http://127.0.0.1:8000/sign-in/).
 
-The navbar’s **Request access** link opens a separate form that saves the email address, CTA source, and timestamp to `.data/access-requests.sqlite`. Set `TEAM_CONNECT_ACCESS_DB` to a different private, persistent path if needed. The form works with either workspace backend. Requests are deduplicated by email. Review the queue on the server and follow up from your support inbox. The form confirms receipt on the page and sends no automatic email.
+**Manage Teams** lets an owner enter a company name, email and password. Team Connect creates the owner account and its workspace in SQLite, then opens the team dashboard. Returning users with an active session go straight to that dashboard. Owners and admins can create a seven-day invitation and share its link themselves. Invitees enter the invited email and choose their own password. Signup uses salted password hashes and a same-origin session cookie. SQLite signup sends no confirmation email.
+
+### Share invitation links
+
+With `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` configured, invitees set their password through Supabase Auth and go straight to the main **Workspace sign in** page. With email confirmation enabled, they first open the link in their inbox. Team Connect verifies their identity, adds them to the invited company in SQLite and sends them back to **Workspace sign in** to enter their credentials. The company, roles, invitations, and chats stay in SQLite. Pure SQLite installations can still copy and accept links with local authentication.
+
+- Enable email/password signup and **Confirm email** in Supabase Auth. Add your exact `/request-access/` URL under **Authentication → URL Configuration → Redirect URLs**. Configure custom SMTP in Supabase for confirmation emails to public recipients.
+- Set `TEAM_CONNECT_LANDING_URL` to the public HTTPS home page with a trailing slash to generate links recipients can open from other devices.
+- Restart the Node server. Create an invitation in **Manage Teams**, then choose **Copy link** and share it with the intended recipient. The invited person sets their password on that page and confirms their email to finish joining.
+
+With Supabase Auth configured, the recipient appears in **Authentication → Users** after submitting signup on the invitation page. Recipients who already have a Supabase account for the invited email can use their existing password on the main sign-in page. Links copied from localhost only work on the machine running Team Connect.
+
+**Remove member** permanently deletes a linked Supabase Auth user and revokes their Team Connect sessions. To enable it for Supabase-linked members, set `SUPABASE_SECRET_KEY` in the Node server’s private `.env` to an `sb_secret_…` key from the same project’s **Settings → API Keys**, then restart the server. If Supabase deletion fails, the member stays on the team so you can retry. **Revoke link** cancels a pending invitation.
+
+On SQLite-only installations, fill in **Set password** when adding a person to create their account immediately. Team Connect stores a salted password hash and returns a direct sign-in link. Give the teammate their email address and password separately. They can change the password in **Data & Privacy** after signing in.
+
+The invitation mail API can be configured separately with `RESEND_API_KEY` and `TEAM_CONNECT_INVITE_FROM` using a sender on a verified Resend domain.
+
+Earlier manual setup requests are still in the private SQLite database.
 
 ```sh
 sqlite3 -header -csv .data/access-requests.sqlite \
-  'SELECT email, source, requested_at FROM access_requests ORDER BY requested_at DESC;'
+  'SELECT team_name AS company_name, admin_email AS owner_email, requested_at FROM team_setup_requests ORDER BY requested_at DESC;'
 ```
 
 Before sharing the page publicly, set these values in `.env` and restart the server.
@@ -28,9 +46,9 @@ The workspace mockup, fictional names and quotes, and social links are in `landi
 
 **Feedbacks** shows the five newest submissions below the FAQ. Visitors can select **Add Feedback** from the navbar dropdown to post a 1–5 star rating, a comment, and an optional display name. The Node server saves posts to `.data/feedback.sqlite`. Set `TEAM_CONNECT_FEEDBACK_DB` to a private, persistent path if deploying on a different host. Use `npm start` to post and view saved feedback.
 
-## Connect the Supabase project
+## Optional legacy Supabase chat
 
-1. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`. The app uses the publishable key. Keep the database password and secret keys in Supabase.
+1. Set `TEAM_CONNECT_BACKEND=supabase`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`. This mode is for existing chat deployments. Manage Teams signup and invitations use the default SQLite backend.
 2. In your Supabase project's **SQL Editor**, run each unapplied file in `supabase/migrations` in filename order. The migrations set up the workspace, enable Member Access, let admins delete activity logs for deleted servers, and add live direct messaging.
 3. In **Authentication → Users**, create and confirm the three email/password users. Use individual passwords. Copy `supabase/link-accounts.sql` into the SQL Editor and replace the example addresses there before running it. The script reports the status of each account and can be run again as users are confirmed.
 
@@ -55,9 +73,9 @@ Set `TEAM_CONNECT_TERMS_URL` and `TEAM_CONNECT_PRIVACY_URL` in `.env` to link yo
 
 ## Open with VS Code Live Server
 
-Run `npm ci` once and `npm run prepare:live-server` after changing `.env` or the frontend files. This prepares the HTML, JavaScript, CSS, Supabase SDK, and publishable connection settings. The workspace setting points Live Server at `.data/live-server`, which contains only browser assets.
+Run `npm ci` once and `npm run prepare:live-server` after changing `.env` or the frontend files. The workspace setting points Live Server at `.data/live-server`, which contains only browser assets.
 
-If Live Server is already open, stop it and start it again using **Go Live**. Open the address Live Server displays, usually http://127.0.0.1:5500/. Select **Sign in** and use the email and password for one of the linked Supabase accounts. Use `npm start` to test access form submissions.
+If Live Server is already open, stop it and start it again using **Go Live**. Open the address Live Server displays, usually http://127.0.0.1:5500/. In SQLite mode, the navigation links for workspace setup and login open the Node server, which you start with `npm start`.
 
 ## Import existing chat history
 
@@ -72,13 +90,13 @@ node scripts/prepare-history-import.cjs --supabase ~/Downloads/team-connect-hist
 
 Pass multiple browser exports as additional arguments if needed. The tool stops when copies contain conflicting versions of the same record. Check intentional deletions before combining divergent exports. Run the generated SQL in Supabase's SQL Editor. It runs in one transaction and stops on conflicts with existing records. The export and generated SQL contain private chat data and exclude passwords. Keep them outside the repository.
 
-## Run in SQLite mode
+## Set passwords on the original SQLite workspace
 
 ```sh
 npm run account -- user-arnav
 npm run account -- employee-arnav
 npm run account -- employee-parth
-TEAM_CONNECT_BACKEND=sqlite npm start
+npm start
 ```
 
 The account commands prompt for a password without displaying it. An optional email argument replaces the default sign-in address while preserving the account's history. SQLite uses `.data/team-connect.sqlite` by default. Use the same `TEAM_CONNECT_DB` path for the account commands, history import and server if you change it.

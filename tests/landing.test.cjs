@@ -1,11 +1,69 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { mkdtemp, rm } = require("node:fs/promises");
+const { readFileSync } = require("node:fs");
 const { once } = require("node:events");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const vm = require("node:vm");
 const { createTeamConnectServer } = require("../server/index.cjs");
+
+test("the password form and email confirmation both lead to Workspace sign in", async () => {
+  const invitationId = "aa7cf432-b857-4f03-a363-318ab9639542";
+  const site = "https://example.test";
+  const access = readFileSync("landing/access.js", "utf8");
+  for (const scenario of ["pending", "existing", "confirmed", "immediate"]) {
+    const callback = scenario === "confirmed";
+    const location = new URL(`${site}/request-access/${callback ? "#access_token=test" : `?join=${invitationId}`}`);
+    const routes = [];
+    const redirects = [];
+    const elements = new Map();
+    function querySelector(selector) {
+      if (!elements.has(selector)) elements.set(selector, {
+        value: "", querySelector, closest: querySelector, setAttribute() {},
+        listeners: {}, addEventListener(type, listener) { this.listeners[type] = listener; }
+      });
+      return elements.get(selector);
+    }
+    location.replace = url => redirects.push(new URL(url));
+    const session = { access_token: "test", user: { user_metadata: { team_connect_invitation: invitationId } } };
+    vm.runInNewContext(access, {
+      URL, URLSearchParams, location,
+      document: { querySelector, addEventListener() {}, createElement: () => ({}), head: { append: element => element.onload() } },
+      teamConnectConfig: { backend: "sqlite", invitationAuth: { url: "https://example.supabase.co", publishableKey: "test" } },
+      fetch: async (path, options) => {
+        routes.push(path);
+        assert.equal(JSON.parse(options.body).invitationId, invitationId);
+        return Response.json({});
+      },
+      supabase: { createClient: () => ({ auth: {
+        async signUp({ email, password, options }) {
+          assert.equal(email, "new@example.test");
+          assert.equal(password, "test password");
+          assert.equal(options.emailRedirectTo, `${site}/request-access/`);
+          return { data: { session: scenario === "immediate" ? session : null, user: { identities: scenario === "existing" ? [] : [{}] } } };
+        },
+        getSession: async () => ({ data: { session } })
+      } }) }
+    });
+    if (!callback) {
+      querySelector("#work-email").value = "new@example.test";
+      querySelector("#team-password").value = "test password";
+      await querySelector("#team-account-form").listeners.submit({ preventDefault() {} });
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(routes, [
+      ...(!callback ? ["/api/team-invitation-check"] : []),
+      ...(callback || scenario === "immediate" ? ["/api/team-invitation-accept"] : [])
+    ]);
+    assert.equal(redirects.length, 1);
+    assert.equal(redirects[0].pathname, "/sign-in/");
+    const status = { pending: "confirm-email", existing: "existing", confirmed: "ready", immediate: "ready" }[scenario];
+    assert.equal(redirects[0].searchParams.get("invite"), status);
+    assert.equal(redirects[0].searchParams.get("join"), status === "ready" ? null : invitationId);
+  }
+});
 
 test("the landing page and access requests work independently of workspace authentication", async t => {
   const directory = await mkdtemp(join(tmpdir(), "team-connect-landing-"));
@@ -49,21 +107,34 @@ test("the landing page and access requests work independently of workspace authe
   assert.match(landing, /href="\/sign-in\/">Sign in<\/a>/);
   assert.match(landing, /href="#feedback">Feedbacks<\/a>/);
   assert.match(landing, /id="open-feedback">Add Feedback<\/button>/);
-  assert.match(landing, /href="\/request-access\/" data-source="navigation">Request access<\/a>/);
+  const header = landing.match(/<header[\s\S]+?<\/header>/)[0];
+  assert.match(header, /href="\/request-access\/" data-source="navigation">Manage Teams<\/a>/);
+  assert.match(header, /href="\/sign-in\/">Login<\/a>/);
   const main = landing.match(/<main[\s\S]+?<\/main>/)[0];
   assert.match(main, /<h2 id="faq-title">FAQ<\/h2>/);
   assert.match(main, /id="faq"[\s\S]+id="feedback"[\s\S]+Recent feedback/);
   assert.match(main, /Saved before star ratings\./);
   assert.doesNotMatch(main, /class="feedback-stars"|<form/);
-  assert.match(main, /Sam Taylor[\s\S]+Riley Morgan[\s\S]+<figcaption>Workspace Area · Team Connect<\/figcaption>/);
+  assert.match(main, /Arnav Shaw[\s\S]+Parth Singhal[\s\S]+<figcaption>Workspace Area · Team Connect<\/figcaption>/);
   assert.doesNotMatch(main, /href="\/request-access\/"|id="showcase"|id="pricing"|id="access"/);
   assert.match(await (await request("/workspace-preview/")).text(), /<body><\/body>/);
   const access = await (await request("/request-access/")).text();
-  assert.match(access, /<form class="access-form" action="\/api\/access-requests"/);
-  assert.match(access, /href="https:\/\/example.test\/privacy" data-privacy/);
+  assert.match(access, /<form class="access-form" id="team-account-form" method="post">/);
+  assert.match(access, /Create New Workspace For Your Company/);
+  assert.match(access, /Company Name[\s\S]+Owner Email[\s\S]+id="team-password" type="password"[\s\S]+Start Team Setup/);
+  assert.doesNotMatch(access, /name="employees"|id="form-note"/);
+  assert.match(access, /id="team-dashboard"[\s\S]+Team members[\s\S]+Add a person/);
+  assert.match(access, /Manage Teams · <span id="team-company-name">/);
+  assert.doesNotMatch(access, /Open chat|<h2[^>]*>Team members<\/h2>/);
   assert.match(landing, /<link rel="canonical" href="https:\/\/example\.test\/">/);
   assert.match(landing, /mailto:team@example\.test/);
   assert.match(landing, /id="privacy-link" href="https:\/\/example\.test\/privacy"/);
+  assert.match(landing, /id="terms-link" href="\/terms\/" target="_blank"/);
+  for (const [path, heading] of [["/privacy/", "Privacy Policy"], ["/terms/", "Terms"]]) {
+    const document = await request(path);
+    assert.equal(document.status, 200);
+    assert.match(await document.text(), new RegExp("<h1>" + heading + "</h1>"));
+  }
   assert.match((await request("/landing/styles.css")).headers.get("content-type"), /^text\/css/);
   assert.equal((await request("/.data/access-requests.sqlite")).status, 404);
   assert.equal((await request("/.data/feedback.sqlite")).status, 404);
@@ -105,12 +176,31 @@ test("the landing page and access requests work independently of workspace authe
   });
   assert.match(native.url, /\/request-access\/\?access=received/);
   assert.match(await native.text(), /id="form-success" role="status">Request received/);
+  const team = { intent: "create-team", teamName: "Pilot Team", email: " Admin@example.test ", employees: "one@example.test, Two@example.test\none@example.test" };
+  assert.equal((await submit({ ...team, employees: "Admin@example.test" })).status, 400);
+  assert.equal((await submit({ ...team, employees: "broken" })).status, 400);
+  assert.equal((await submit(team)).status, 200);
+  const nativeTeam = await request("/api/access-requests", {
+    method: "POST",
+    body: new URLSearchParams({ ...team, employees: "two@example.test,one@example.test" })
+  });
+  assert.match(await nativeTeam.text(), /id="form-success" role="status">Team setup request received/);
+  const company = await submit({ intent: "create-team", teamName: "Acme", email: "owner@example.test" });
+  assert.equal(company.status, 200);
+  assert.match((await company.json()).message, /follow up with the owner/);
   const db = new DatabaseSync(accessFilename);
   try {
     assert.deepEqual(
       db.prepare("SELECT email, source FROM access_requests ORDER BY email").all().map(row => [row.email, row.source]),
       [["pilot@example.test", "pilot"], ["team@example.test", "workspace"]]
     );
+    const teams = db.prepare("SELECT team_name, admin_email, employee_emails FROM team_setup_requests ORDER BY id").all();
+    assert.equal(teams.length, 2);
+    assert.equal(teams[0].team_name, "Pilot Team");
+    assert.equal(teams[0].admin_email, "admin@example.test");
+    assert.deepEqual(JSON.parse(teams[0].employee_emails), ["one@example.test", "two@example.test"]);
+    assert.equal(teams[1].admin_email, "owner@example.test");
+    assert.deepEqual(JSON.parse(teams[1].employee_emails), []);
   } finally {
     db.close();
   }

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="teamconnect-monogram" viewBox="0 0 78 52">
+    <path fill="currentColor" d="M4 4h36v9h-1.6c-.5-5.2-2.3-7.1-7.7-7.1h-5.1v32.7c0 3 1.3 3.7 5.4 3.7V44H13.2v-1.7c4.3 0 5.5-.7 5.5-3.7V5.9h-5.3c-5.3 0-7.1 1.9-7.8 7.1H4Z"/>
+    <path fill="currentColor" d="M67 7.4 66 16h-1.6C63.4 9.6 60.1 5.2 54 5.2c-8.4 0-13 8.1-13 18.5 0 10.7 4.7 18.7 13.3 18.7 4.9 0 8.4-2.4 11.9-7l1.4 1c-3.6 5.4-8.4 8.2-14.8 8.2-11.2 0-19.4-8.4-19.4-20.5 0-11.8 8.2-20.8 20.2-20.8 5.8 0 10 1.8 13.4 4.1Z"/>
+    <path d="M2 38c4 12 21 15 40 8 8-3 17-11 25-11 10 0 11 10 1 12" fill="none" stroke="#4b90ff" stroke-linecap="round" stroke-width="1.6"/>
+    <path d="M39 47c8-3 16-9 22-11 5-2 9-2 12 0" fill="none" stroke="#9ac6ff" stroke-linecap="round" stroke-width=".7"/>
+  </symbol>
+</svg>

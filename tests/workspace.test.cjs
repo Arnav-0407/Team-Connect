@@ -23,7 +23,7 @@ function localHistory() {
   ] };
 }
 
-function boot({ saved = new Map([[workspaceKey, JSON.stringify(localHistory())]]), failWrites = false, sdk, backend = "sqlite", showLocalHistory = true, privacyDocuments } = {}) {
+function boot({ saved = new Map([[workspaceKey, JSON.stringify(localHistory())]]), failWrites = false, sdk, backend = "sqlite", showLocalHistory = true, privacyDocuments, pageUrl, replaceState } = {}) {
   class Element {
     constructor() {
       this.children = [];
@@ -96,7 +96,7 @@ function boot({ saved = new Map([[workspaceKey, JSON.stringify(localHistory())]]
   const context = vm.createContext({
     document, localStorage: storage,
     sessionStorage: { getItem: key => oldSession.get(key), removeItem: key => oldSession.delete(key) },
-    window: { addEventListener() {}, confirm: () => true },
+    window: { addEventListener() {}, confirm: () => true, location: pageUrl && new URL(pageUrl), history: { replaceState } },
     crypto: require("node:crypto").webcrypto,
     structuredClone, URL, setTimeout, clearTimeout, setInterval() {},
     teamConnectConfig: sdk && { backend, privacyDocuments },
@@ -372,6 +372,27 @@ test("a new page requires a password even if the backend reports an existing ses
   assert.equal(reopened.run("currentUser"), null);
 });
 
+test("main sign-in explains email confirmation and forwards the invitation with credentials", async () => {
+  const sdk = fakeBackend().sdk(arnavId);
+  const signIn = sdk.signIn;
+  const attempts = [];
+  const paths = [];
+  sdk.signIn = async (email, password, invitationId) => {
+    attempts.push({ email, password, invitationId });
+    return signIn(email, password);
+  };
+  const invitationId = "aa7cf432-b857-4f03-a363-318ab9639542";
+  const app = boot({ sdk, pageUrl: `https://example.test/sign-in/?invite=confirm-email&join=${invitationId}`,
+    replaceState: (_state, _title, path) => paths.push(path) });
+  assert.equal(app.run("currentUser"), null);
+  assert.match(app.elements["#sign-in-notice"].textContent, /Check your email/);
+  await app.signIn("arnav@example.test");
+  assert.deepEqual(attempts, [{ email: "arnav@example.test", password: "test-password", invitationId }]);
+  assert.equal(app.run("currentUser.id"), arnavId);
+  assert.equal(app.elements["#sign-in-notice"].hidden, true);
+  assert.deepEqual(paths, ["/sign-in/"]);
+});
+
 test("employees can open Data & Privacy, change their own password, and view published policy links", async () => {
   const sdk = fakeBackend().sdk(arnavId);
   const changed = [];
@@ -395,8 +416,8 @@ test("employees can open Data & Privacy, change their own password, and view pub
   const [termsRow, privacyRow] = footer.children;
   assert.equal(termsRow.children[1].href, terms);
   assert.equal(termsRow.children[1].target, "_blank");
-  await privacyRow.children[1].fire("click");
-  assert.match(employee.elements["#admin-status"].textContent, /Privacy Policy hasn’t been published/);
+  assert.equal(privacyRow.children[1].href, "/privacy/");
+  assert.equal(privacyRow.children[1].target, "_blank");
 });
 
 test("Supabase uses in-memory auth and clears the previously saved session", async () => {

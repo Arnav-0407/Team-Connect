@@ -90,6 +90,23 @@ function loadPresence(userId = currentUser?.id) {
 }
 let presence = loadPresence();
 const $ = (selector) => document.querySelector(selector);
+const signInParams = cloudConfig?.backend === "sqlite" && window.location?.href
+  ? new URL(window.location.href).searchParams : null;
+const invitationNotices = new Map([
+  ["confirm-email", "Check your email for a confirmation link. Once you confirm, sign in with the password you just set."],
+  ["existing", "You already have an account for this email. Sign in with your existing password to join the team."],
+  ["ready", "Your team account is ready. Sign in with your email and password."],
+  ["confirmation-issue", "If your email is confirmed, sign in below. Otherwise, reopen your invitation to request a new confirmation email."]
+]);
+const signInNotice = $("#sign-in-notice");
+const inviteNotice = invitationNotices.get(signInParams?.get("invite"));
+const requestedInvitation = signInParams?.get("join");
+let signInInvitationId = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedInvitation ?? "")
+  ? requestedInvitation : undefined;
+if (inviteNotice) {
+  signInNotice.textContent = inviteNotice;
+  signInNotice.hidden = false;
+}
 const messageInput = $("#message-input");
 const messageList = $("#message-list");
 const messageForm = $("#message-form");
@@ -899,12 +916,18 @@ $("#demo-sign-in-form").addEventListener("submit", async (event) => {
   submit.disabled = true;
   error.textContent = "";
   try {
-    const { session } = await cloud.signIn(email, password.value);
+    const { session } = await cloud.signIn(email, password.value, signInInvitationId);
     await openCloudSession(session);
+    if (inviteNotice || signInInvitationId) {
+      signInInvitationId = undefined;
+      signInNotice.hidden = true;
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     password.value = "";
   } catch (reason) {
     error.textContent = reason?.code === "invalid_credentials" ? "The email or password is incorrect."
-      : reason?.code === "email_not_confirmed" ? "Confirm your email address in Supabase before signing in."
+      : reason?.code === "email_not_confirmed" ? "Open the confirmation link in your email before signing in."
+      : reason?.code === "invitation_unavailable" ? "This invitation has expired or was revoked. Ask your team admin for a new link."
       : reason?.code === "PGRST202" ? "The Team Connect database setup is still pending."
       : reason?.code === "42501" ? "This sign-in is not linked to a Team Connect account."
       : "Could not open Team Connect. Check your connection and workspace access.";
