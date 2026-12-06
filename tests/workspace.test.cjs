@@ -179,6 +179,32 @@ test("server channels group messages by local day with DD Month YYYY dividers", 
   assert.deepEqual(contents(), [["03 November 2026", "2026-11-03"], "Planning"]);
 });
 
+test("the server unread indicator follows unopened channels and dates return on the next visit", async () => {
+  const history = localHistory();
+  const planning = history.servers[0].channels[1];
+  planning.messages = [1, 2].map(n => ({
+    ...history.servers[0].channels[0].messages[0], id: "incoming-" + n, authorId: parthId
+  }));
+  const app = boot({ saved: new Map([[workspaceKey, JSON.stringify(history)]]) });
+  const channels = app.elements["#channel-list"];
+  const server = () => app.elements["#server-list"].children[0];
+  const divider = () => app.elements["#message-list"].children[0].children[0].textContent;
+  assert.equal(server().dataset.unread, "true");
+  assert.equal(server().attributes["aria-label"], `${history.servers[0].name}, unread messages`);
+  assert.equal(server().children.length, 0);
+  assert.equal(channels.children[1].children.at(-1).className, "channel-unread-dot");
+  await channels.children[1].fire("click");
+  assert.equal(divider(), "New Messages");
+  assert.equal(server().dataset.unread, undefined);
+  app.run("render()");
+  assert.equal(divider(), "New Messages");
+  await channels.children[0].fire("click");
+  await channels.children[1].fire("click");
+  assert.match(divider(), /November 2026/);
+  const reopened = boot({ saved: app.saved });
+  assert.equal(reopened.elements["#server-list"].children[0].dataset.unread, undefined);
+});
+
 test("custom channels normalize names, reject duplicates and invalid names, and isolate messages", async () => {
   const app = boot();
   await app.create("channel", "Design Feedback");
@@ -380,7 +406,11 @@ test("Supabase uses in-memory auth and clears the previously saved session", asy
   const context = vm.createContext({
     URL,
     localStorage: { removeItem: key => saved.delete(key) },
-    document: { createElement: () => ({}), head: { append: script => script.onload() } },
+    document: { createElement: () => ({}), head: { append(script) {
+      // The SDK must resolve at the site root, including from the sign-in route.
+      assert.equal(new URL(script.src, "http://localhost/sign-in/").pathname, "/js/supabase-sdk.js");
+      script.onload();
+    } } },
     supabase: { createClient(url, publishableKey, { auth }) {
       assert.equal(auth.persistSession, false);
       assert.equal(auth.detectSessionInUrl, false);
@@ -419,7 +449,6 @@ test("cloud sign-in opens Direct Messages for both roles and leaves servers unse
     assert.equal(servers.children.length, 1);
     assert.equal(servers.children[0].attributes["aria-pressed"], "false");
     assert.equal(app.elements["#profile-name"].textContent, name);
-    assert.equal(app.elements[".workspace-brand"].hidden, true);
     assert.equal(app.elements["#sidebar"].dataset.view, "direct-messages");
     await app.click("#profile-trigger");
     assert.equal(app.elements["#profile-menu"].hidden, false);
@@ -450,7 +479,7 @@ test("cloud sign-in opens Direct Messages for both roles and leaves servers unse
     await servers.children[0].fire("click");
     assert.equal(app.elements["#direct-message-navigation"].hidden, false);
     assert.equal(app.elements[".channel-navigation"].hidden, false);
-    assert.equal(app.elements["#server-name"].textContent, "Launch");
+    assert.equal(servers.children[0].attributes["aria-pressed"], "true");
     assert.equal(app.elements["#sidebar"].dataset.view, "channels");
     assert.equal(app.elements["#composer-label"].textContent, "#general");
     app.type("A channel draft");

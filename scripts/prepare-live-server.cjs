@@ -1,6 +1,7 @@
-const { copyFileSync, cpSync, mkdirSync, writeFileSync } = require("node:fs");
+const { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { backendConfig, browserConfigSource, supabaseSdkFile } = require("../server/index.cjs");
+const { landingConfig, renderLanding } = require("../server/landing.cjs");
 
 const project = resolve(__dirname, "..");
 const output = join(project, ".data", "live-server");
@@ -9,12 +10,31 @@ try {
   try { process.loadEnvFile(join(project, ".env")); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
   const config = backendConfig({ ...process.env, TEAM_CONNECT_BACKEND: "supabase" });
+  const landing = landingConfig(process.env);
   const sdk = supabaseSdkFile();
 
-  mkdirSync(output, { recursive: true, mode: 0o700 });
-  copyFileSync(join(project, "index.html"), join(output, "index.html"));
+  const signIn = join(output, "sign-in");
+  mkdirSync(signIn, { recursive: true, mode: 0o700 });
+  copyFileSync(join(project, "index.html"), join(signIn, "index.html"));
+  const template = readFileSync(join(project, "landing", "index.html"), "utf8");
+  const staticLanding = template
+    .replace("No feedback yet. Be the first to share yours.", "Open Team Connect through its Node server to post and view feedback.")
+    .replace('<button class="button primary" type="submit">Post feedback</button>', '<button class="button primary" type="submit" disabled>Post feedback</button>');
+  writeFileSync(join(output, "index.html"), renderLanding(staticLanding, { ...landing, privacyDocuments: config.privacyDocuments }));
+  const access = join(output, "request-access");
+  mkdirSync(access, { recursive: true });
+  const accessTemplate = readFileSync(join(project, "landing", "request-access", "landing.html"), "utf8");
+  writeFileSync(join(access, "index.html"), renderLanding(accessTemplate, { privacyDocuments: config.privacyDocuments }));
+  const preview = join(output, "workspace-preview");
+  mkdirSync(preview, { recursive: true });
+  copyFileSync(join(project, "landing", "workspace-preview", "workspace.html"), join(preview, "index.html"));
   for (const directory of ["css", "js"]) {
     cpSync(join(project, directory), join(output, directory), { recursive: true });
+  }
+  const landingAssets = join(output, "landing");
+  mkdirSync(landingAssets, { recursive: true });
+  for (const file of ["styles.css", "landing.js", "access.js"]) {
+    copyFileSync(join(project, "landing", file), join(landingAssets, file));
   }
   copyFileSync(sdk, join(output, "js", "supabase-sdk.js"));
   writeFileSync(join(output, "js", "backendConfig.js"), browserConfigSource(config));

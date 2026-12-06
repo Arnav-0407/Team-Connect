@@ -19,6 +19,10 @@ const pendingMessages = new Map();
 let openingSession;
 let selectedDirectMessagePeer = null;
 let directMessageReads = new Map();
+const CHANNEL_READ_KEY = "teamconnect.channel-read.v1";
+let channelReads = new Map();
+let viewedChannelId = null;
+let newlyOpenedMessages = new Set();
 const directMessageDrafts = new Map();
 let sendingDirectMessage = null;
 const PROFILE_KEY = "teamconnect.profile.v1";
@@ -422,15 +426,6 @@ async function startCloud() {
       }
     });
     window.addEventListener("online", refreshCloud);
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) return;
-      if (selectedDirectMessagePeer && !chat.hidden) {
-        const scroll = messageList.scrollTop;
-        render();
-        messageList.scrollTop = scroll;
-      }
-      refreshCloud();
-    });
     setInterval(() => { if (!document.hidden) refreshCloud(); }, 15000);
   } catch {
     $("#sign-in-error").textContent = "Could not connect to Team Connect. Check that the Team Connect server is running and try again.";
@@ -438,6 +433,19 @@ async function startCloud() {
     submit.disabled = !cloud;
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    viewedChannelId = null;
+    return;
+  }
+  if (currentUser && !chat.hidden) {
+    const scroll = messageList.scrollTop;
+    render();
+    messageList.scrollTop = scroll;
+  }
+  if (cloud) refreshCloud();
+});
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -469,20 +477,25 @@ function renderMessages(messages, channel) {
   const profiles = new Map(Object.keys(cloudEnabled ? cloudAccounts : demoUsers).map((id) => [id, id === currentUser.id ? currentUser : loadUser(id)]));
   const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "long", year: "numeric" });
   const order = channel ? (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) : compareDirectMessageMarkers;
-  let previousDay;
+  let previousGroup;
+  let previousAuthor;
   for (const message of [...messages].sort(order)) {
     const date = new Date(message.createdAt);
     const day = dateFormat.format(date);
-    if (day !== previousDay) {
+    const group = channel && newlyOpenedMessages.has(message.id) ? "New Messages" : day;
+    if (group !== previousGroup) {
       const divider = node("li", "message-date-divider");
-      const time = node("time", "", day);
-      time.dateTime = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      const time = node(group === day ? "time" : "span", "", group);
+      if (group === day) time.dateTime = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
       divider.append(time);
       messageList.append(divider);
-      previousDay = day;
+      previousGroup = group;
+      previousAuthor = null;
     }
     const own = message.authorId === currentUser.id;
     const item = node("li", `message${own ? " message-own" : ""}`);
+    if (!own && previousAuthor === message.authorId) item.classList.add("message-continuation");
+    previousAuthor = message.authorId;
     const avatar = node("span", "avatar");
     const author = profiles.get(message.authorId);
     const authorName = author?.name ?? message.authorName;
@@ -495,18 +508,29 @@ function renderMessages(messages, channel) {
     metadata.append(node("strong", "", `${authorName}${own ? " (You)" : ""}`), time);
     if (message.editedAt && !message.removedBy) metadata.append(node("span", "message-edited", "Edited"));
     if (channel && (own || isAdmin()) && !storageBlocked && !channel.archived && !message.removedBy) {
-      const options = node("button", "icon-button message-options", "⋯");
-      options.type = "button";
-      options.setAttribute("aria-label", "Message options");
-      options.setAttribute("aria-haspopup", "menu");
-      options.setAttribute("aria-expanded", "false");
-      const openOptions = (event) => openContextMenu(event, serverId, options, channel.id, message.id);
-      options.addEventListener("click", openOptions);
-      options.addEventListener("keydown", (event) => {
+      content.tabIndex = 0;
+      content.title = "Right-click or press Shift+F10 for message actions";
+      content.setAttribute("aria-haspopup", "menu");
+      const openOptions = (event) => openContextMenu(event, serverId, content, channel.id, message.id);
+      let holdTimer;
+      const cancelHold = () => clearTimeout(holdTimer);
+      content.addEventListener("pointerdown", (event) => {
+        if (event.pointerType !== "touch") return;
+        cancelHold();
+        holdTimer = setTimeout(() => {
+          if (content.isConnected) openOptions(event);
+        }, 550);
+      });
+      for (const type of ["pointerup", "pointercancel", "pointerleave", "pointermove"]) {
+        content.addEventListener(type, cancelHold);
+      }
+      content.addEventListener("contextmenu", (event) => {
+        cancelHold();
+        openOptions(event);
+      });
+      content.addEventListener("keydown", (event) => {
         if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openOptions(event);
       });
-      item.addEventListener("contextmenu", openOptions);
-      metadata.append(options);
     }
     content.append(metadata, node("p", message.removedBy ? "message-text message-removed" : "message-text",
       message.removedBy ? "Removed by an admin." : message.text));
@@ -650,6 +674,7 @@ function showSettingsPage(page, heading) {
   closeSidebar();
   $("#admin-page").hidden = page !== $("#admin-page");
   accountPage.hidden = page !== accountPage;
+  viewedChannelId = null;
   chat.hidden = true;
   page.scrollTop = 0;
   heading.focus();
@@ -663,6 +688,7 @@ function closeSettingsPages() {
 }
 function exitSettingsPage() {
   closeSettingsPages();
+  render();
   if (menuButton.getClientRects().length) menuButton.focus();
   else profileTrigger.focus();
 }
@@ -839,6 +865,9 @@ function changeSession(user) {
   selectedDirectMessagePeer = null;
   directMessageDrafts.clear();
   sendingDirectMessage = null;
+  channelReads = new Map();
+  viewedChannelId = null;
+  newlyOpenedMessages.clear();
   directMessageReads = user ? loadDirectMessageReads(user.id) : new Map();
   closeProfileMenu();
   closeSettingsPages();
@@ -1173,6 +1202,46 @@ function renderDirectMessages(showConversation) {
   return selected?.messages ?? [];
 }
 
+function channelReadKey(channelId) {
+  return scopedKey(CHANNEL_READ_KEY, currentUser.id) + "/" + channelId;
+}
+
+function readMessagesIn(channel) {
+  if (!channelReads.has(channel.id)) {
+    let ids;
+    try { ids = JSON.parse(localStorage.getItem(channelReadKey(channel.id))); }
+    catch { /* Keep tracking reads in memory when storage is unavailable. */ }
+    channelReads.set(channel.id, new Set(Array.isArray(ids) ? ids : []));
+  }
+  return channelReads.get(channel.id);
+}
+
+function collectChannelNotifications(channel) {
+  const visibleId = !document.hidden && !chat.hidden ? channel?.id : null;
+  if (visibleId !== viewedChannelId) newlyOpenedMessages.clear();
+  const unreadChannels = new Set();
+  for (const server of state.servers.filter(canAccess)) {
+    for (const entry of server.channels.filter(canOpenChannel)) {
+      const seen = readMessagesIn(entry);
+      const unread = entry.messages.filter(message =>
+        message.authorId !== currentUser.id && !message.removedBy && !seen.has(message.id));
+      if (!unread.length) continue;
+      if (entry.id !== visibleId) {
+        unreadChannels.add(entry.id);
+        continue;
+      }
+      for (const message of unread) {
+        if (viewedChannelId !== visibleId) newlyOpenedMessages.add(message.id);
+        seen.add(message.id);
+      }
+      try { localStorage.setItem(channelReadKey(entry.id), JSON.stringify([...seen])); }
+      catch { /* The read state still applies in this tab. */ }
+    }
+  }
+  viewedChannelId = visibleId;
+  return unreadChannels;
+}
+
 function render() {
   refreshAdminSettings();
   closeContextMenu();
@@ -1180,13 +1249,13 @@ function render() {
   if (editMessageDialog.open && editingMessage && !messageChannel(state, editingMessage)) editMessageDialog.close();
   const server = activeServer();
   const channel = activeChannel();
+  const unreadChannels = collectChannelNotifications(channel);
   const showDirectMessages = Boolean(currentUser && (!server || selectedDirectMessagePeer));
   const directPeer = showDirectMessages && cloud ? selectedDirectMessagePeer : null;
   const sidebarView = currentUser && !server ? "direct-messages" : "channels";
   if (sidebar.dataset.view !== sidebarView) {
     closeProfileMenu();
     sidebar.dataset.view = sidebarView;
-    sidebar.insertBefore($(".profile-area"), sidebarView === "direct-messages" ? $(".sidebar-navigation") : null);
   }
   if (sidebarView === "direct-messages") directMessageHomeButton.setAttribute("aria-current", "page");
   else directMessageHomeButton.removeAttribute("aria-current");
@@ -1200,7 +1269,9 @@ function render() {
     button.addEventListener("keydown", (event) => {
       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openContextMenu(event, entry.id, button);
     });
-    button.setAttribute("aria-label", entry.name);
+    const hasUnread = entry.channels.some(channel => unreadChannels.has(channel.id));
+    if (hasUnread) button.dataset.unread = "true";
+    button.setAttribute("aria-label", hasUnread ? `${entry.name}, unread messages` : entry.name);
     button.setAttribute("aria-pressed", String(entry.id === server?.id));
     button.addEventListener("click", async () => {
       if (await updateState((next) => { next.activeServerId = entry.id; })) {
@@ -1212,8 +1283,6 @@ function render() {
     });
     return button;
   }));
-  $(".workspace-brand").hidden = !server;
-  $("#server-name").textContent = server?.name ?? "";
   menuButton.textContent = server ? "Workspace" : "Direct Messages";
   $("#channel-list").replaceChildren(...(server?.channels ?? []).map((entry) => {
     const button = node("button", `channel-button${entry.id === channel?.id ? " active" : ""}`);
@@ -1229,6 +1298,12 @@ function render() {
       button.setAttribute("aria-haspopup", "dialog");
       button.addEventListener("click", () => showChannelAccessDenied(entry.name));
       return button;
+    }
+    if (unreadChannels.has(entry.id)) {
+      const dot = node("span", "channel-unread-dot");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot);
+      button.setAttribute("aria-label", "#" + entry.name + ", unread messages");
     }
     if (entry.archived) button.append(node("small", "channel-archived", "Archived"));
     if (entry.id === channel?.id) button.setAttribute("aria-current", "page");
@@ -1264,11 +1339,16 @@ function render() {
   chat.dataset.view = showDirectMessages ? "direct-messages" : "channels";
   messageList.setAttribute("aria-label", showDirectMessages ? "Direct messages" : "Channel messages");
   const target = channel ? `#${channel.name}` : (directPeer && (loadUser(directPeer.id)?.name ?? directPeer.name));
+  const workspaceTitle = $("#workspace-title");
+  workspaceTitle.hidden = Boolean(channel);
+  workspaceTitle.textContent = channel ? "" : directPeer ? target : server?.name || "Direct Messages";
+  const composerContext = $("#composer-context");
+  composerContext.hidden = !channel;
+  composerContext.textContent = channel ? `${target} · ${server.name}` : "";
   const canCompose = Boolean(channel || directPeer);
   const directDraft = directMessageDrafts.get(directPeer?.id);
   const composerLabel = $("#composer-label");
   composerLabel.textContent = directPeer ? `Message ${target}` : target || "";
-  composerLabel.className = directPeer ? "visually-hidden" : "";
   messageInput.placeholder = target ? `Message ${target}…` : "";
   messageInput.value = directPeer ? directDraft?.text ?? ""
     : pendingDrafts.get(channel?.id)?.text ?? (isAdmin() ? channel?.draft : channel?.drafts?.[currentUser?.id]) ?? "";
@@ -1292,7 +1372,7 @@ function render() {
 }
 function showChannelAccessDenied(channelName) {
   if (!currentUser || accessDeniedDialog.open) return;
-  $("#access-denied-description").textContent = `You don’t have access to #${channelName}.`;
+  $("#access-denied-description").textContent = `Ask a workspace admin for access to #${channelName}.`;
   accessDeniedDialog.showModal();
 }
 function openCreate(mode, serverId = activeServer()?.id) {
@@ -1688,6 +1768,11 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && sidebar.classList.contains("open") && !dialog.open && !accessDeniedDialog.open && !directMessageDialog.open) { closeSidebar(); menuButton.focus(); }
 });
 window.addEventListener("storage", (event) => {
+  if (currentUser && event.key?.startsWith(scopedKey(CHANNEL_READ_KEY, currentUser.id) + "/")) {
+    channelReads.delete(event.key.slice((scopedKey(CHANNEL_READ_KEY, currentUser.id) + "/").length));
+    render();
+    return;
+  }
   if (cloudEnabled) return;
   if (event.key === PRESENCE_KEY || event.key?.startsWith(PRESENCE_KEY + ".")) {
     if (currentUser && event.key === scopedKey(PRESENCE_KEY, currentUser.id)) {

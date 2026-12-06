@@ -482,11 +482,13 @@ function helpRequestForm() {
   const form = node("form", "help-request-form");
   form.id = "help-request-form";
   const label = node("label", "admin-field", "What do you need help with?");
+  const controls = node("span", "composer-controls");
   const message = node("textarea");
-  message.rows = 4;
+  message.rows = 1;
   message.required = true;
   message.maxLength = MAX_HELP_LENGTH;
-  label.append(message);
+  controls.append(message);
+  label.append(controls);
   const submit = node("button", "button primary", "Send request");
   submit.type = "submit";
   form.append(label, submit);
@@ -533,7 +535,7 @@ function helpRequestRow(request, draft) {
   }
   if (isAdmin() && request.status === "Pending") {
     const reply = draft ?? node("textarea");
-    reply.className = "help-reply-field";
+    reply.rows = 1;
     reply.dataset.helpReply = request.id;
     reply.maxLength = MAX_HELP_LENGTH;
     reply.placeholder = "Write a reply…";
@@ -544,7 +546,9 @@ function helpRequestRow(request, draft) {
       button.classList.add(decision === "Resolved" ? "help-resolve" : "help-reject");
       actions.append(button);
     }
-    row.append(reply, actions);
+    const controls = node("div", "composer-controls help-reply-field");
+    controls.append(reply);
+    row.append(controls, actions);
   }
   return row;
 }

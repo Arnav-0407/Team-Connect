@@ -2,6 +2,8 @@ const { createServer } = require("node:http");
 const { readFile } = require("node:fs/promises");
 const { dirname, resolve } = require("node:path");
 const { openDatabase, AppError } = require("./database.cjs");
+const { createAccessRequests, landingConfig, renderLanding, messages: accessMessages } = require("./landing.cjs");
+const { createFeedback, renderFeedback, feedbackMessages } = require("./feedback.cjs");
 
 const root = resolve(__dirname, "..");
 // Use a new name so browsers cannot resume cookies issued with a persistent lifetime.
@@ -59,8 +61,14 @@ function backendConfig(env) {
 const browserConfigSource = config => "globalThis.teamConnectConfig = " + JSON.stringify(config) + ";\n";
 const supabaseSdkFile = () => resolve(dirname(require.resolve("@supabase/supabase-js")), "umd/supabase.js");
 
-function createTeamConnectServer({ filename, origin, config = { backend: "sqlite" } } = {}) {
+function createTeamConnectServer({
+  filename, origin, config = { backend: "sqlite" }, landing = {},
+  accessFilename = resolve(root, ".data/access-requests.sqlite"),
+  feedbackFilename = resolve(root, ".data/feedback.sqlite")
+} = {}) {
   const db = config.backend === "sqlite" ? openDatabase(filename) : null;
+  const accessRequests = createAccessRequests(accessFilename);
+  const feedback = createFeedback(feedbackFilename);
   const secure = origin?.startsWith("https://");
   const streams = new Set();
   const attempts = new Map();
@@ -204,7 +212,28 @@ function createTeamConnectServer({ filename, origin, config = { backend: "sqlite
   const server = createServer(async (request, response) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
     try {
-      const pathname = new URL(request.url, "http://localhost").pathname;
+      const url = new URL(request.url, "http://localhost");
+      const { pathname } = url;
+      if (pathname === "/api/access-requests") {
+        const { nativeForm, status, state } = await accessRequests.submit(request, origin);
+        if (nativeForm) {
+          response.writeHead(303, { Location: `/request-access/?access=${state}#access`, "Cache-Control": "no-store" });
+          return response.end();
+        }
+        const headers = status === 429 ? { "Retry-After": "60" } : {};
+        return sendJson(response, status, { message: accessMessages[state] }, headers);
+      }
+      if (pathname === "/api/feedback") {
+        const state = await feedback.post(request, origin);
+        const redirect = `/?feedback=${state}#feedback`;
+        if (request.headers.accept === "application/json") {
+          const status = { posted: 201, invalid: 400, rating: 400, busy: 429, error: 503 }[state];
+          const headers = state === "busy" ? { "Retry-After": "60" } : {};
+          return sendJson(response, status, { message: feedbackMessages[state], redirect }, headers);
+        }
+        response.writeHead(303, { Location: redirect, "Cache-Control": "no-store" });
+        return response.end();
+      }
       if (pathname.startsWith("/api/")) {
         if (!db) throw new AppError(404, "Page not found.");
         return await api(request, response, pathname);
@@ -221,8 +250,34 @@ function createTeamConnectServer({ filename, origin, config = { backend: "sqlite
         response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" });
         return response.end(body);
       }
-      const asset = pathname === "/" ? "/index.html" : pathname;
-      if (asset !== "/index.html" && !/^\/(?:js\/(?:[\w-]+\/)*[\w-]+\.js|css\/[\w-]+\.css)$/.test(asset)) {
+      if (["/landing", "/landing/", "/landing/index.html"].includes(pathname)) {
+        response.writeHead(308, { Location: "/" + url.search });
+        return response.end();
+      }
+      if (pathname === "/request-access" || pathname === "/workspace-preview") {
+        response.writeHead(308, { Location: pathname + "/" + url.search });
+        return response.end();
+      }
+      const isAccessPage = ["/request-access/", "/request-access/index.html"].includes(pathname);
+      if (pathname === "/" || isAccessPage) {
+        const templateFile = isAccessPage ? "landing/request-access/landing.html" : "landing/index.html";
+        const template = await readFile(resolve(root, templateFile), "utf8");
+        const status = url.searchParams.get(isAccessPage ? "access" : "feedback");
+        let html = renderLanding(template, {
+          ...(isAccessPage ? {} : landing), privacyDocuments: config.privacyDocuments, status: isAccessPage ? status : null
+        });
+        if (!isAccessPage && request.method === "GET") html = renderFeedback(html, feedback.recent(), status);
+        response.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": status ? "no-store" : "no-cache"
+        });
+        return response.end(request.method === "HEAD" ? undefined : html);
+      }
+      const isLandingAsset = /^\/landing\/(?:styles\.css|(?:landing|access)\.js)$/.test(pathname);
+      const isPreview = ["/workspace-preview/", "/workspace-preview/index.html"].includes(pathname);
+      const isSignIn = ["/sign-in", "/sign-in/", "/sign-in/index.html"].includes(pathname);
+      const asset = isPreview ? "/landing/workspace-preview/workspace.html" : isSignIn ? "/index.html" : pathname;
+      if (!isLandingAsset && !isPreview && asset !== "/index.html" && !/^\/(?:js\/(?:[\w-]+\/)*[\w-]+\.js|css\/[\w-]+\.css)$/.test(asset)) {
         throw new AppError(404, "Page not found.");
       }
       const body = await readFile(root + asset);
@@ -245,7 +300,7 @@ function createTeamConnectServer({ filename, origin, config = { backend: "sqlite
     }
   }, 15000);
   heartbeat.unref();
-  server.on("close", () => { clearInterval(heartbeat); db?.close(); });
+  server.on("close", () => { clearInterval(heartbeat); db?.close(); accessRequests.close(); feedback.close(); });
   server.closeLiveStreams = () => { for (const stream of streams) stream.response.end(); };
   return server;
 }
@@ -258,7 +313,10 @@ if (require.main === module) {
   const port = Number(process.env.PORT || 8000);
   const origin = process.env.TEAM_CONNECT_ORIGIN;
   if (origin && new URL(origin).origin !== origin) throw new Error("TEAM_CONNECT_ORIGIN must be an origin without a trailing slash.");
-  const server = createTeamConnectServer({ origin, config });
+  const server = createTeamConnectServer({
+    origin, config, landing: landingConfig(process.env),
+    accessFilename: process.env.TEAM_CONNECT_ACCESS_DB, feedbackFilename: process.env.TEAM_CONNECT_FEEDBACK_DB
+  });
   server.listen(port, host, () => console.log("Team Connect (" + config.backend + ") listening at " + (origin || `http://${host}:${port}`)));
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.once(signal, () => { server.closeLiveStreams(); server.close(); });

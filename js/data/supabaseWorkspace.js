@@ -1,7 +1,7 @@
 async function createSupabaseWorkspace(config) {
   await new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "js/supabase-sdk.js";
+    script.src = "/js/supabase-sdk.js";
     script.onload = resolve;
     script.onerror = () => reject(new Error("Could not load the Supabase client."));
     document.head.append(script);

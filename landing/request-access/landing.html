@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Request access | Team Connect</title>
+  <link rel="stylesheet" href="/landing/styles.css">
+  <script src="/landing/access.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap nav">
+      <a class="brand" href="/"><span class="brand-monogram" aria-hidden="true">TC</span>Team Connect</a>
+    </div>
+  </header>
+  <main class="section closing" id="access" aria-labelledby="access-title">
+    <div class="wrap closing-grid">
+      <div>
+        <h1 id="access-title">Request access</h1>
+        <p>Leave your work email and we’ll follow up with availability and next steps for your team.</p>
+      </div>
+      <form class="access-form" action="/api/access-requests" method="post">
+        <label for="work-email">Work email</label>
+        <input id="work-email" name="email" type="email" autocomplete="email" placeholder="you@company.com" maxlength="254" aria-describedby="form-note" required>
+        <input type="hidden" name="source" value="navigation">
+        <button class="button primary" type="submit">Request access</button>
+        <p id="form-note">We’ll use your email to respond to this request. <a href="/#privacy" data-privacy>Privacy Policy</a></p>
+        <p id="form-error" role="alert" hidden></p>
+        <p id="form-success" role="status" hidden></p>
+      </form>
+    </div>
+  </main>
+</body>
+</html>
