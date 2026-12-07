@@ -1,6 +1,6 @@
 const { createServer } = require("node:http");
 const { readFile } = require("node:fs/promises");
-const { dirname, resolve } = require("node:path");
+const { resolve } = require("node:path");
 const { openDatabase, AppError } = require("./database.cjs");
 const { createAccessRequests, landingConfig, renderLanding, messages: accessMessages } = require("./landing.cjs");
 const { createFeedback, renderFeedback, feedbackMessages } = require("./feedback.cjs");
@@ -61,7 +61,7 @@ function backendConfig(env) {
 }
 
 const browserConfigSource = config => "globalThis.teamConnectConfig = " + JSON.stringify(config) + ";\n";
-const supabaseSdkFile = () => resolve(dirname(require.resolve("@supabase/supabase-js")), "umd/supabase.js");
+const supabaseSdkFile = () => resolve(root, "node_modules/@supabase/supabase-js/dist/umd/supabase.js");
 
 function createTeamConnectHandler({
   filename, origin, config = { backend: "sqlite" }, landing = {},

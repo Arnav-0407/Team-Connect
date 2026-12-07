@@ -700,7 +700,7 @@ test("Supabase mode serves the browser SDK and public config without starting th
   const options = { signal: AbortSignal.timeout(5000) };
   const [configResponse, sdk, sqlite] = await Promise.all([
     fetch(origin + "/js/backendConfig.js", options),
-    fetch(origin + "/js/supabase-sdk.js", { ...options, method: "HEAD" }),
+    fetch(origin + "/js/supabase-sdk.js", options),
     fetch(origin + "/api/session", options)
   ]);
   const source = await configResponse.text();
@@ -708,5 +708,7 @@ test("Supabase mode serves the browser SDK and public config without starting th
   assert.match(source, /sb_publishable_example_key_for_test/);
   assert.doesNotMatch(source, /private-test-key/);
   assert.equal(sdk.status, 200);
+  assert.match(sdk.headers.get("Content-Type"), /javascript/);
+  assert.match(await sdk.text(), /createClient/);
   assert.equal(sqlite.status, 404);
 });
