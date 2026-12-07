@@ -3,7 +3,7 @@
   "framework": "express",
   "functions": {
     "server.js": {
-      "includeFiles": "{index.html,landing/**,css/**,js/**,node_modules/@supabase/supabase-js/dist/umd/supabase.js}",
+      "includeFiles": "{index.html,landing/**,css/**,js/**,deploy/supabase/prod-ca-2021.crt,node_modules/@supabase/supabase-js/dist/umd/supabase.js}",
       "maxDuration": 30
     }
   }

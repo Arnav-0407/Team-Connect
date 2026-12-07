@@ -1,3 +1,4 @@
+const { readFileSync } = require("node:fs");
 const { mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -16,9 +17,11 @@ function createPostgresPool(connectionString) {
   if (!["postgres:", "postgresql:"].includes(endpoint.protocol)) throw new Error("Invalid Postgres connection URL.");
   // Require and verify TLS even if the integration URL requests a weaker mode.
   for (const key of ["sslmode", "ssl", "uselibpqcompat"]) endpoint.searchParams.delete(key);
+  const usesSupabase = endpoint.hostname.endsWith(".supabase.co") || endpoint.hostname.endsWith(".pooler.supabase.com");
+  const ca = usesSupabase ? readFileSync(join(__dirname, "../deploy/supabase/prod-ca-2021.crt")) : undefined;
   const pool = new Pool({
     connectionString: endpoint.href,
-    ssl: { rejectUnauthorized: true },
+    ssl: { ca, rejectUnauthorized: true },
     max: 2,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000
