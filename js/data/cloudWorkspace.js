@@ -127,6 +127,7 @@ function createCloudWorkspace() {
     commit: changes => request("changes", { changes }),
     deleteActivityLog: serverId => request("delete-activity-log", { serverId }),
     subscribe(_accountId, refresh) {
+      if (globalThis.teamConnectConfig?.liveUpdates === "poll") return () => {};
       const stream = new EventSource("/api/live");
       stream.addEventListener("message", refresh);
       return () => stream.close();

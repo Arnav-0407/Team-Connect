@@ -450,7 +450,7 @@ async function startCloud() {
     const backend = globalThis.teamConnectTestBackend ?? (supabaseEnabled ? await createSupabaseWorkspace(cloudConfig) : createCloudWorkspace());
     cloud = primaryCloud = watchCloud(backend);
     window.addEventListener("online", refreshCloud);
-    setInterval(() => { if (!document.hidden) refreshCloud(); }, 15000);
+    setInterval(() => { if (!document.hidden) refreshCloud(); }, cloudConfig.liveUpdates === "poll" ? 5000 : 15000);
   } catch {
     $("#sign-in-error").textContent = "Could not connect to Team Connect. Check that the Team Connect server is running and try again.";
   } finally {

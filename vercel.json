@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "express",
+  "functions": {
+    "server.js": {
+      "includeFiles": "{index.html,landing/**,css/**,js/**,node_modules/@supabase/supabase-js/dist/umd/supabase.js}",
+      "maxDuration": 30
+    }
+  }
+}

@@ -68,18 +68,18 @@ function createTeamConnectHandler({
   invitationMail = {}, supabaseSecretKey, fetchProvider = fetch,
   accessFilename = resolve(root, ".data/access-requests.sqlite"),
   feedbackFilename = resolve(root, ".data/feedback.sqlite"),
-  storage
+  storage, serverless = false, rateLimits, clientAddress = request => request.socket.remoteAddress
 } = {}) {
-  const db = config.backend === "sqlite" ? (storage?.workspace ?? openDatabase(filename)) : null;
+  const db = config.backend === "sqlite" ? (storage ? storage.workspace : openDatabase(filename)) : null;
   const invitationAuth = createInvitationAuth(config.invitationAuth, fetchProvider, supabaseSecretKey);
   const siteUrl = landing.url || origin;
   const sendInvitationEmail = invitationAuth && createInvitationMailer({ ...invitationMail, siteUrl }, fetchProvider);
-  const publicConfig = { ...config, ...(siteUrl?.startsWith("https://") && { invitationSiteUrl: siteUrl }) };
-  const accessRequests = storage?.accessRequests ?? createAccessRequests(accessFilename);
-  const feedback = storage?.feedback ?? createFeedback(feedbackFilename);
+  const publicConfig = { ...config, ...(serverless && { liveUpdates: "poll" }), ...(siteUrl?.startsWith("https://") && { invitationSiteUrl: siteUrl }) };
+  const accessRequests = storage?.accessRequests ?? createAccessRequests(accessFilename, rateLimits?.access, clientAddress);
+  const feedback = storage?.feedback ?? createFeedback(feedbackFilename, rateLimits?.feedback, clientAddress);
   const secure = origin?.startsWith("https://");
   const streams = new Set();
-  const attempts = new Map();
+  const attempts = rateLimits?.login ?? new Map();
 
   function sessionCookie(token) {
     return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax${token ? "" : "; Max-Age=0"}${secure ? "; Secure" : ""}`;
@@ -96,7 +96,7 @@ function createTeamConnectHandler({
   function throttleLogin(request, email) {
     const now = Date.now();
     for (const [key, entry] of attempts) if (entry.until <= now) attempts.delete(key);
-    for (const key of ["ip:" + request.socket.remoteAddress, "email:" + email]) {
+    for (const key of ["ip:" + clientAddress(request), "email:" + email]) {
       const entry = attempts.get(key) ?? { count: 0, until: now + 60_000 };
       entry.count += 1;
       attempts.set(key, entry);
@@ -334,7 +334,7 @@ function createTeamConnectHandler({
       await pushUpdates(await db.deleteActivityLog(current, fields?.serverId));
       return sendJson(response, 200, {});
     }
-    if (request.method === "GET" && pathname === "/api/live") {
+    if (!serverless && request.method === "GET" && pathname === "/api/live") {
       if ([...streams].filter(stream => stream.token === token).length >= 8) {
         throw new AppError(429, "Too many live connections for this session.");
       }

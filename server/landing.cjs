@@ -72,9 +72,8 @@ function openLandingDatabase(filename, schema) {
   return db;
 }
 
-function createAccessRequests(filename) {
+function createAccessRequests(filename, attempts = new Map(), clientAddress = request => request.socket.remoteAddress) {
   let db;
-  const attempts = new Map();
 
   function storage() {
     db ??= openLandingDatabase(filename, `
@@ -116,7 +115,7 @@ function createAccessRequests(filename) {
 
     const now = Date.now();
     for (const [ip, attempt] of attempts) if (attempt.until <= now) attempts.delete(ip);
-    const ip = request.socket.remoteAddress;
+    const ip = clientAddress(request);
     const attempt = attempts.get(ip) ?? { count: 0, until: now + 60000 };
     attempt.count += 1;
     attempts.set(ip, attempt);

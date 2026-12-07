@@ -46,6 +46,16 @@ The workspace mockup, fictional names and quotes, and social links are in `landi
 
 **Feedbacks** shows the five newest submissions below the FAQ. Visitors can select **Add Feedback** from the navbar dropdown to post a 1–5 star rating, a comment, and an optional display name. The Node server saves posts to `.data/feedback.sqlite`. Set `TEAM_CONNECT_FEEDBACK_DB` to a private, persistent path if deploying on a different host. Use `npm start` to post and view saved feedback.
 
+## Deploy to Vercel with Supabase
+
+Use the repository root (`.`), the **Express** framework preset, and Node.js 24 on Vercel. Keep the default build and output settings so Vercel uses `server.js` as the entry point. Connect the Supabase integration and check that `POSTGRES_URL`, `SUPABASE_URL`, and `SUPABASE_PUBLISHABLE_KEY` are available to the deployment. Keep the database URL and Supabase secret in server-side environment variables.
+
+In the connected Supabase project's SQL Editor, run [the Vercel storage schema](deploy/supabase/vercel-storage.sql). It creates a private storage table without browser API access. Vercel runs the existing API against temporary SQLite files and saves committed changes in that table before replying. It serializes writes, so this setup is intended for a small workspace. Browsers check for updates through the existing revision API while the workspace is visible.
+
+To bring over existing data, stop local writes, put the same project's direct or session-pooler URI in your local `.env` as `TEAM_CONNECT_MIGRATION_DATABASE_URL`, and run `npm run import:vercel` **before** writing data on the hosted app. It copies consistent snapshots of the workspace, access requests, and feedback. It refuses to overwrite hosted data. Leave this variable out of Git. For a fresh deployment, skip this import. The relational SQLite export script is a separate migration tool and isn't used by the Vercel runtime.
+
+Deploy a preview and check the homepage, `/sign-in/`, and `/api/session`. Then create a workspace, accept an invitation, exchange a message from two sessions, and post feedback. If Supabase Auth is enabled for invitations, include the app's HTTPS `/request-access/` URL in Supabase Auth's redirect allowlist. For copy links to use a specific production domain, set `TEAM_CONNECT_LANDING_URL` to its full HTTPS URL with a trailing slash.
+
 ## Optional legacy Supabase chat
 
 When Supabase Auth is configured for invitations, the main **Workspace sign in** page also supports accounts already linked to the original Supabase workspace. Existing Supabase users open their original workspace and history with their Supabase credentials. If you run a Supabase-only installation, use the following setup.
