@@ -102,7 +102,27 @@
             <button class="button secondary team-invite-submit" type="submit">Create invitation</button>
             <p id="team-invite-error" role="alert" hidden></p>
           </form>
+          <section class="team-panel team-access-panel" id="team-access-panel" aria-labelledby="team-access-title" hidden>
+            <h2 id="team-access-title">Manage this team</h2>
+            <p>Signed in as <strong id="team-current-email"></strong>.</p>
+            <p>Sign in as the team owner or a workspace admin to add people and manage invitations.</p>
+            <button class="button secondary small" id="team-switch-account" type="button">Switch account</button>
+          </section>
         </div>
+        <dialog class="team-panel team-invitation-dialog" id="team-profile-dialog" aria-labelledby="team-profile-title">
+          <form id="team-profile-form" method="dialog">
+            <h2 id="team-profile-title">Edit your profile</h2>
+            <label for="team-profile-name">Full name</label>
+            <input id="team-profile-name" type="text" autocomplete="name" maxlength="60" required autofocus>
+            <label for="team-profile-job-title">Job title</label>
+            <input id="team-profile-job-title" type="text" autocomplete="organization-title" maxlength="80" placeholder="Optional">
+            <p id="team-profile-error" role="alert" hidden></p>
+            <div class="team-invitation-actions">
+              <button class="button secondary small" id="team-profile-cancel" type="button">Cancel</button>
+              <button class="button primary small" type="submit">Save changes</button>
+            </div>
+          </form>
+        </dialog>
         <dialog class="team-panel team-invitation-dialog" id="team-delete-dialog" aria-labelledby="team-delete-title" aria-describedby="team-delete-description">
           <form class="team-delete-form" id="team-delete-form" method="dialog">
             <h2 id="team-delete-title">Delete this team?</h2>

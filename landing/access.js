@@ -11,6 +11,13 @@ const accountSubmit = accountForm.querySelector('[type="submit"]');
 const modeSwitch = document.querySelector("#team-mode-switch");
 const dashboard = document.querySelector("#team-dashboard");
 const teamName = document.querySelector("#team-company-name");
+const profileDialog = document.querySelector("#team-profile-dialog");
+const profileForm = document.querySelector("#team-profile-form");
+const profileName = document.querySelector("#team-profile-name");
+const profileJobTitle = document.querySelector("#team-profile-job-title");
+const profileError = document.querySelector("#team-profile-error");
+const profileCancel = document.querySelector("#team-profile-cancel");
+const profileSubmit = profileForm.querySelector('[type="submit"]');
 const deleteTeam = document.querySelector("#team-delete");
 const deleteDialog = document.querySelector("#team-delete-dialog");
 const deleteForm = document.querySelector("#team-delete-form");
@@ -20,6 +27,10 @@ const deleteError = document.querySelector("#team-delete-error");
 const deleteCancel = document.querySelector("#team-delete-cancel");
 const deleteSubmit = document.querySelector("#team-delete-submit");
 const addPerson = document.querySelector("#team-add-person");
+const teamAccess = document.querySelector("#team-access-panel");
+const teamCurrentEmail = document.querySelector("#team-current-email");
+const teamSignOut = document.querySelector("#team-sign-out");
+const teamSwitchAccount = document.querySelector("#team-switch-account");
 const memberPassword = document.querySelector("#member-password");
 const memberPasswordToggle = document.querySelector("#member-password-toggle");
 const inviteDialog = document.querySelector("#team-invitation-dialog");
@@ -35,6 +46,7 @@ const authRedirect = new URLSearchParams(location.hash.slice(1));
 const confirmingInvite = Boolean(config?.invitationAuth && (authRedirect.has("access_token") || authRedirect.has("error_code")));
 let mode = "";
 let accountId;
+let editingAccountId;
 let authClient;
 const authEvents = typeof BroadcastChannel === "function" ? new BroadcastChannel("team-connect-auth") : null;
 
@@ -160,7 +172,7 @@ async function finishEmailConfirmation() {
   }
 }
 
-function memberRow(person, { pending = false, removable = false } = {}) {
+function memberRow(person, { pending = false, removable = false, editable = false } = {}) {
   const row = document.createElement("li");
   const details = document.createElement("div");
   const name = document.createElement("strong");
@@ -180,6 +192,22 @@ function memberRow(person, { pending = false, removable = false } = {}) {
   role.className = "team-role";
   role.textContent = person.owner ? "Owner" : person.role;
   row.append(details, role);
+  if (editable) {
+    const edit = document.createElement("button");
+    edit.className = "button secondary small";
+    edit.id = "team-edit-profile";
+    edit.type = "button";
+    edit.textContent = "Edit";
+    edit.setAttribute("aria-label", "Edit your name and job title");
+    edit.addEventListener("click", () => {
+      editingAccountId = person.id;
+      profileName.value = person.name;
+      profileJobTitle.value = person.jobTitle;
+      showMessage(profileError, "");
+      profileDialog.showModal();
+    });
+    row.append(edit);
+  }
   if (pending) {
     row.dataset.invitationId = person.id;
     const actions = document.createElement("span");
@@ -243,20 +271,55 @@ function memberRow(person, { pending = false, removable = false } = {}) {
 }
 
 async function loadDashboard() {
-  const team = await request("team");
+  renderDashboard(await request("team"));
+}
+
+function renderDashboard(team) {
   accountId = team.accountId;
   teamName.textContent = team.name;
-  const isOwner = team.members.some(person => person.id === accountId && person.owner);
+  const signedIn = team.members.find(person => person.id === accountId);
+  const isOwner = signedIn?.owner === true;
   deleteTeam.hidden = !isOwner;
   document.querySelector("#team-members").replaceChildren(...team.members.map(person => memberRow(person, {
+    editable: person.id === accountId,
     removable: team.canManage && person.id !== accountId && !person.owner && (isOwner || person.role === "Employee")
   })));
   document.querySelector("#team-invitations").replaceChildren(...team.invitations.map(person => memberRow(person, { pending: true })));
   document.querySelector("#team-pending").hidden = !team.invitations.length;
   addPerson.hidden = !team.canManage;
+  teamAccess.hidden = team.canManage;
+  teamCurrentEmail.textContent = signedIn?.email ?? "your employee account";
   entry.hidden = true;
   dashboard.hidden = false;
 }
+
+profileCancel.addEventListener("click", () => profileDialog.close());
+profileDialog.addEventListener("cancel", event => {
+  if (profileSubmit.disabled) event.preventDefault();
+});
+profileForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (profileSubmit.disabled) return;
+  const name = profileName.value.trim();
+  if (!name) {
+    showMessage(profileError, "Enter your name.");
+    profileName.focus();
+    return;
+  }
+  profileSubmit.disabled = profileCancel.disabled = profileName.disabled = profileJobTitle.disabled = true;
+  showMessage(profileError, "");
+  try {
+    const team = await request("team/profile", { accountId: editingAccountId, name, jobTitle: profileJobTitle.value.trim() });
+    renderDashboard(team);
+    profileDialog.close();
+    document.querySelector("#team-edit-profile").focus();
+    showMessage(memberStatus, "Profile updated.");
+  } catch (error) {
+    showMessage(profileError, failureMessage(error));
+  } finally {
+    profileSubmit.disabled = profileCancel.disabled = profileName.disabled = profileJobTitle.disabled = false;
+  }
+});
 
 function shareInvitation(invitation) {
   const direct = invitation.signIn === true;
@@ -418,18 +481,21 @@ deleteForm.addEventListener("submit", async event => {
   }
 });
 
-document.querySelector("#team-sign-out").addEventListener("click", async event => {
-  event.currentTarget.disabled = true;
+async function signOutOfTeam(next) {
+  teamSignOut.disabled = teamSwitchAccount.disabled = true;
   try {
     await request("sign-out", {});
     authEvents?.postMessage("session-changed");
-    leaveDashboard(inviteId ? "join" : "sign-in");
+    leaveDashboard(next);
   } catch {
     showMessage(pageStatus, "Couldn’t sign out. Check your connection and try again.");
   } finally {
-    document.querySelector("#team-sign-out").disabled = false;
+    teamSignOut.disabled = teamSwitchAccount.disabled = false;
   }
-});
+}
+
+teamSignOut.addEventListener("click", () => signOutOfTeam(inviteId ? "join" : "sign-in"));
+teamSwitchAccount.addEventListener("click", () => signOutOfTeam("sign-in"));
 
 async function initTeamPage() {
   if (config?.backend !== "sqlite") {

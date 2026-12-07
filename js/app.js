@@ -4,6 +4,8 @@ const cloudConfig = globalThis.teamConnectConfig;
 const supabaseEnabled = cloudConfig?.backend === "supabase";
 const cloudEnabled = supabaseEnabled || cloudConfig?.backend === "sqlite";
 let cloud;
+let primaryCloud;
+let legacyCloud;
 let cloudAccounts = {};
 let cloudProfiles = new Map();
 let cloudAuthId = null;
@@ -432,22 +434,50 @@ async function finishCloudSession(attempt) {
   cloudUnsubscribe = cloud.subscribe(authId, refreshCloud);
 }
 
+function watchCloud(backend) {
+  backend.onAuthChange((event, session) => {
+    if (cloud === backend && cloudAuthId && (event === "SIGNED_OUT" || (event === "SIGNED_IN" && session?.user?.id !== cloudAuthId))) {
+      void openCloudSession(null);
+    }
+  });
+  return backend;
+}
+
 async function startCloud() {
   const submit = $("#sign-in-submit");
   submit.disabled = true;
   try {
-    cloud = globalThis.teamConnectTestBackend ?? (supabaseEnabled ? await createSupabaseWorkspace(cloudConfig) : createCloudWorkspace());
-    cloud.onAuthChange((event, session) => {
-      if (cloudAuthId && (event === "SIGNED_OUT" || (event === "SIGNED_IN" && session?.user?.id !== cloudAuthId))) {
-        void openCloudSession(null);
-      }
-    });
+    const backend = globalThis.teamConnectTestBackend ?? (supabaseEnabled ? await createSupabaseWorkspace(cloudConfig) : createCloudWorkspace());
+    cloud = primaryCloud = watchCloud(backend);
     window.addEventListener("online", refreshCloud);
     setInterval(() => { if (!document.hidden) refreshCloud(); }, 15000);
   } catch {
     $("#sign-in-error").textContent = "Could not connect to Team Connect. Check that the Team Connect server is running and try again.";
   } finally {
     submit.disabled = !cloud;
+  }
+}
+
+async function signInToWorkspace(email, password) {
+  let backend = primaryCloud;
+  let session;
+  try {
+    ({ session } = await backend.signIn(email, password, signInInvitationId));
+  } catch (error) {
+    if (error?.code !== "legacy_credentials" || !cloudConfig.invitationAuth || !signInNotice.hidden || signInInvitationId) throw error;
+    legacyCloud ??= watchCloud(await createSupabaseWorkspace(cloudConfig.invitationAuth));
+    backend = legacyCloud;
+    ({ session } = await backend.signIn(email, password));
+  }
+  cloud = backend;
+  try {
+    await openCloudSession(session);
+  } catch (error) {
+    if (backend === legacyCloud) {
+      await backend.signOut().catch(() => {});
+      cloud = primaryCloud;
+    }
+    throw error;
   }
 }
 
@@ -902,6 +932,7 @@ $("#log-out").addEventListener("click", async () => {
     await Promise.all([...pendingDrafts.keys()].map(saveCloudDraft));
     await cloud.signOut();
     await openCloudSession(null);
+    cloud = primaryCloud;
   } catch {
     workspaceError("Could not sign out. Check your connection and try again.");
   }
@@ -916,8 +947,7 @@ $("#demo-sign-in-form").addEventListener("submit", async (event) => {
   submit.disabled = true;
   error.textContent = "";
   try {
-    const { session } = await cloud.signIn(email, password.value, signInInvitationId);
-    await openCloudSession(session);
+    await signInToWorkspace(email, password.value);
     if (inviteNotice || signInInvitationId) {
       signInInvitationId = undefined;
       signInNotice.hidden = true;
@@ -925,7 +955,7 @@ $("#demo-sign-in-form").addEventListener("submit", async (event) => {
     }
     password.value = "";
   } catch (reason) {
-    error.textContent = reason?.code === "invalid_credentials" ? "The email or password is incorrect."
+    error.textContent = ["invalid_credentials", "legacy_credentials"].includes(reason?.code) ? "The email or password is incorrect."
       : reason?.code === "email_not_confirmed" ? "Open the confirmation link in your email before signing in."
       : reason?.code === "invitation_unavailable" ? "This invitation has expired or was revoked. Ask your team admin for a new link."
       : reason?.code === "PGRST202" ? "The Team Connect database setup is still pending."
@@ -1362,9 +1392,6 @@ function render() {
   chat.dataset.view = showDirectMessages ? "direct-messages" : "channels";
   messageList.setAttribute("aria-label", showDirectMessages ? "Direct messages" : "Channel messages");
   const target = channel ? `#${channel.name}` : (directPeer && (loadUser(directPeer.id)?.name ?? directPeer.name));
-  const workspaceTitle = $("#workspace-title");
-  workspaceTitle.hidden = Boolean(channel);
-  workspaceTitle.textContent = channel ? "" : directPeer ? target : server?.name || "Direct Messages";
   const composerContext = $("#composer-context");
   composerContext.hidden = !channel;
   composerContext.textContent = channel ? `${target} · ${server.name}` : "";

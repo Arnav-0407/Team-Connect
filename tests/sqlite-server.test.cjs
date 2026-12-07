@@ -268,6 +268,20 @@ test("SQLite signs up owners and invited employees and isolates their company wo
   assert.deepEqual((await team(first)).invitations, []);
   assert.equal((await team(first)).members.find(person => person.id === employee.id).name, "New employee");
   assert.equal((await team(first)).members.find(person => person.id === employee.id).jobTitle, "Designer");
+  const updateProfile = (user, fields) => call("/api/team/profile", user.cookie, { accountId: user.id, ...fields });
+  assert.equal((await updateProfile(employee, { accountId: first.id, name: "Wrong account", jobTitle: "" })).status, 409);
+  assert.equal((await updateProfile(first, { name: "  ", jobTitle: "Owner" })).status, 400);
+  const savedProfile = { name: "Old Owner", presence: "busy" };
+  assert.equal((await call("/api/changes", first.cookie, { changes: [change("profile", first.id, savedProfile)] })).status, 200);
+  const edited = await updateProfile(first, { name: "  New Owner  ", jobTitle: "  Product Lead  " });
+  assert.equal(edited.status, 200);
+  const owner = (await edited.json()).members.find(person => person.id === first.id);
+  assert.deepEqual([owner.name, owner.jobTitle, owner.owner], ["New Owner", "Product Lead", true]);
+  const employeeSnapshot = await (await call("/api/workspace", employee.cookie)).json();
+  assert.deepEqual(employeeSnapshot.records.find(record => record.kind === "profile" && record.id === first.id).data,
+    { name: "New Owner", designation: "Product Lead", presence: "busy" });
+  assert.equal((await updateProfile(first, { name: "New Owner", jobTitle: "" })).status, 200);
+  assert.equal((await team(employee)).members.find(person => person.id === first.id).jobTitle, "");
   const revokedFields = { ...fields, email: "revoked@example.test" };
   const revocable = await call("/api/team-invitations", first.cookie, revokedFields);
   assert.equal(revocable.status, 201);
@@ -455,6 +469,11 @@ test("SQLite emails scoped invitations and links confirmed Supabase accounts wit
   }
   const first = await owner("First Company", "first-owner@example.test");
   const other = await owner("Other Company", "second-owner@example.test");
+  for (const [email, code] of [[admin.email, "legacy_credentials"], ["first-owner@example.test", "invalid_credentials"]]) {
+    const response = await call("/api/sign-in", { body: { email, password: "wrong password" } });
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).code, code);
+  }
   const pendingFields = { accountId: first.accountId, name: "Pending Employee", email: pendingIdentity.email, role: "Employee" };
   assert.equal((await call("/api/team-invitations", {
     cookie: first.cookie, body: { ...pendingFields, password: testPassword }

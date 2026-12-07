@@ -48,6 +48,8 @@ The workspace mockup, fictional names and quotes, and social links are in `landi
 
 ## Optional legacy Supabase chat
 
+When Supabase Auth is configured for invitations, the main **Workspace sign in** page also supports accounts already linked to the original Supabase workspace. Existing Supabase users open their original workspace and history with their Supabase credentials. If you run a Supabase-only installation, use the following setup.
+
 1. Set `TEAM_CONNECT_BACKEND=supabase`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env`. This mode is for existing chat deployments. Manage Teams signup and invitations use the default SQLite backend.
 2. In your Supabase project's **SQL Editor**, run each unapplied file in `supabase/migrations` in filename order. The migrations set up the workspace, enable Member Access, let admins delete activity logs for deleted servers, and add live direct messaging.
 3. In **Authentication → Users**, create and confirm the three email/password users. Use individual passwords. Copy `supabase/link-accounts.sql` into the SQL Editor and replace the example addresses there before running it. The script reports the status of each account and can be run again as users are confirmed.

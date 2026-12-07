@@ -23,7 +23,7 @@ function localHistory() {
   ] };
 }
 
-function boot({ saved = new Map([[workspaceKey, JSON.stringify(localHistory())]]), failWrites = false, sdk, backend = "sqlite", showLocalHistory = true, privacyDocuments, pageUrl, replaceState } = {}) {
+function boot({ saved = new Map([[workspaceKey, JSON.stringify(localHistory())]]), failWrites = false, sdk, legacySdk, backend = "sqlite", showLocalHistory = true, privacyDocuments, pageUrl, replaceState } = {}) {
   class Element {
     constructor() {
       this.children = [];
@@ -99,8 +99,9 @@ function boot({ saved = new Map([[workspaceKey, JSON.stringify(localHistory())]]
     window: { addEventListener() {}, confirm: () => true, location: pageUrl && new URL(pageUrl), history: { replaceState } },
     crypto: require("node:crypto").webcrypto,
     structuredClone, URL, setTimeout, clearTimeout, setInterval() {},
-    teamConnectConfig: sdk && { backend, privacyDocuments },
-    teamConnectTestBackend: sdk
+    teamConnectConfig: sdk && { backend, privacyDocuments, invitationAuth: legacySdk && { url: "https://example.supabase.co" } },
+    teamConnectTestBackend: sdk,
+    createSupabaseWorkspace: legacySdk && (async () => legacySdk)
   });
   sources.forEach(source => vm.runInContext(source, context));
   const run = code => vm.runInContext(code, context);
@@ -391,6 +392,37 @@ test("main sign-in explains email confirmation and forwards the invitation with 
   assert.equal(app.run("currentUser.id"), arnavId);
   assert.equal(app.elements["#sign-in-notice"].hidden, true);
   assert.deepEqual(paths, ["/sign-in/"]);
+});
+
+test("main sign-in opens old Supabase workspaces and still uses SQLite for current team accounts", async () => {
+  const sdk = fakeBackend().sdk(arnavId);
+  const legacySdk = fakeBackend().sdk(adminId, "ff38e364-dc01-4ef8-903a-99a48e84df5e");
+  const signIn = sdk.signIn;
+  const legacySignIn = legacySdk.signIn;
+  const legacyAttempts = [];
+  sdk.signIn = async (email, password) => {
+    if (email === "admin@example.test") throw Object.assign(new Error("Use legacy Auth"), { code: "legacy_credentials" });
+    return signIn(email, password);
+  };
+  legacySdk.signIn = async (email, password) => {
+    legacyAttempts.push(email);
+    return legacySignIn(email, password);
+  };
+  legacySdk.signOut = async () => {};
+  const app = boot({ sdk, legacySdk });
+  await app.signIn("admin@example.test", "wrong password");
+  assert.equal(app.run("currentUser"), null);
+  assert.match(app.elements["#sign-in-error"].textContent, /incorrect/);
+  await app.signIn("admin@example.test");
+  assert.equal(app.run("currentUser.id"), adminId);
+  assert.equal(app.run("cloud === legacyCloud"), true);
+  await app.click("#log-out");
+  await app.signIn("arnav@example.test", "wrong password");
+  assert.equal(app.run("currentUser"), null);
+  await app.signIn("arnav@example.test");
+  assert.equal(app.run("currentUser.id"), arnavId);
+  assert.equal(app.run("cloud === primaryCloud"), true);
+  assert.deepEqual(legacyAttempts, ["admin@example.test", "admin@example.test"]);
 });
 
 test("employees can open Data & Privacy, change their own password, and view published policy links", async () => {

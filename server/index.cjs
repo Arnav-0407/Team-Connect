@@ -63,19 +63,20 @@ function backendConfig(env) {
 const browserConfigSource = config => "globalThis.teamConnectConfig = " + JSON.stringify(config) + ";\n";
 const supabaseSdkFile = () => resolve(dirname(require.resolve("@supabase/supabase-js")), "umd/supabase.js");
 
-function createTeamConnectServer({
+function createTeamConnectHandler({
   filename, origin, config = { backend: "sqlite" }, landing = {},
   invitationMail = {}, supabaseSecretKey, fetchProvider = fetch,
   accessFilename = resolve(root, ".data/access-requests.sqlite"),
-  feedbackFilename = resolve(root, ".data/feedback.sqlite")
+  feedbackFilename = resolve(root, ".data/feedback.sqlite"),
+  storage
 } = {}) {
-  const db = config.backend === "sqlite" ? openDatabase(filename) : null;
+  const db = config.backend === "sqlite" ? (storage?.workspace ?? openDatabase(filename)) : null;
   const invitationAuth = createInvitationAuth(config.invitationAuth, fetchProvider, supabaseSecretKey);
   const siteUrl = landing.url || origin;
   const sendInvitationEmail = invitationAuth && createInvitationMailer({ ...invitationMail, siteUrl }, fetchProvider);
   const publicConfig = { ...config, ...(siteUrl?.startsWith("https://") && { invitationSiteUrl: siteUrl }) };
-  const accessRequests = createAccessRequests(accessFilename);
-  const feedback = createFeedback(feedbackFilename);
+  const accessRequests = storage?.accessRequests ?? createAccessRequests(accessFilename);
+  const feedback = storage?.feedback ?? createFeedback(feedbackFilename);
   const secure = origin?.startsWith("https://");
   const streams = new Set();
   const attempts = new Map();
@@ -84,9 +85,9 @@ function createTeamConnectServer({
     return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax${token ? "" : "; Max-Age=0"}${secure ? "; Secure" : ""}`;
   }
 
-  function pushUpdates(accounts) {
+  async function pushUpdates(accounts) {
     for (const stream of streams) {
-      const account = db.session(stream.token);
+      const account = await db.session(stream.token);
       if (!account) stream.response.end();
       else if (accounts?.has(account.id)) stream.response.write(`data: ${account.revision}\n\n`);
     }
@@ -114,7 +115,7 @@ function createTeamConnectServer({
 
   async function api(request, response, pathname) {
     const token = request.headers.cookie?.match(new RegExp("(?:^|;\\s*)" + cookieName + "=([A-Za-z0-9_-]{43})(?:;|$)"))?.[1];
-    const account = db.session(token);
+    const account = await db.session(token);
     const session = user => ({ user: { id: user.id } });
     const signIn = request.method === "POST" && pathname === "/api/sign-in";
     if (request.method === "POST") {
@@ -130,7 +131,7 @@ function createTeamConnectServer({
     }
     if (invitationAuth && request.method === "POST" && pathname === "/api/team-invitation-check") {
       const fields = await jsonBody(request);
-      db.checkInvitation(fields?.invitationId, fields?.email);
+      await db.checkInvitation(fields?.invitationId, fields?.email);
       return sendJson(response, 200, {});
     }
     if (invitationAuth && request.method === "POST" && pathname === "/api/team-invitation-accept") {
@@ -140,7 +141,7 @@ function createTeamConnectServer({
       }
       const identity = await invitationAuth.user(fields.accessToken);
       const { affected } = await finishInvitation(fields.invitationId, identity);
-      pushUpdates(affected);
+      await pushUpdates(affected);
       return sendJson(response, 200, {});
     }
     if (request.method === "POST" && pathname === "/api/team-sign-up") {
@@ -150,8 +151,8 @@ function createTeamConnectServer({
       const email = typeof fields?.email === "string" ? fields.email.trim().toLowerCase().slice(0, 254) : "";
       throttleLogin(request, email);
       const { id, affected } = await db.signUp(fields);
-      const newToken = db.issueSession(id);
-      pushUpdates(affected);
+      const newToken = await db.issueSession(id);
+      await pushUpdates(affected);
       return sendJson(response, 201, { session: session({ id }) }, { "Set-Cookie": sessionCookie(newToken) });
     }
     if (signIn) {
@@ -162,63 +163,75 @@ function createTeamConnectServer({
       }
       const email = fields.email.trim().toLowerCase();
       throttleLogin(request, email);
-      const authUserId = db.authUserForEmail(email);
+      const authUserId = await db.authUserForEmail(email);
       const canJoin = invitationAuth && authUserId === undefined &&
-        (fields.invitationId != null || (!account && db.hasPendingInvitationForEmail(email)));
+        (fields.invitationId != null || (!account && await db.hasPendingInvitationForEmail(email)));
       let match;
       if (invitationAuth && (authUserId || canJoin)) {
         const authentication = await invitationAuth.signIn(email, fields.password);
         if (authUserId && authentication?.user?.id === authUserId) {
-          match = db.accountForAuthUser(authUserId);
+          match = await db.accountForAuthUser(authUserId);
         } else if (canJoin && authentication?.user) {
           const invitationId = fields.invitationId ?? authentication.user.user_metadata?.team_connect_invitation;
-          if (fields.invitationId != null || db.hasActiveInvitation(invitationId)) {
+          if (fields.invitationId != null || await db.hasActiveInvitation(invitationId)) {
             match = await finishInvitation(invitationId, authentication.user);
-            pushUpdates(match.affected);
+            await pushUpdates(match.affected);
           }
         }
       } else {
         match = await db.verifyPassword(email, fields.password);
       }
-      if (!match) throw new AppError(401, "The email or password is incorrect.", "invalid_credentials");
+      if (!match) {
+        const useLegacyAuth = invitationAuth && fields.invitationId == null && await db.canUseLegacyAuth(email);
+        throw new AppError(401, "The email or password is incorrect.", useLegacyAuth ? "legacy_credentials" : "invalid_credentials");
+      }
       attempts.delete("email:" + email);
-      db.signOut(token);
-      pushUpdates();
-      const newToken = db.issueSession(match.id);
+      await db.signOut(token);
+      await pushUpdates();
+      const newToken = await db.issueSession(match.id);
       return sendJson(response, 200, { session: session(match) }, { "Set-Cookie": sessionCookie(newToken) });
     }
     if (request.method === "POST" && pathname === "/api/sign-out") {
       await jsonBody(request);
-      db.signOut(token);
-      pushUpdates();
+      await db.signOut(token);
+      await pushUpdates();
       return sendJson(response, 200, {}, { "Set-Cookie": sessionCookie("") });
     }
     if (!account) throw new AppError(401, "Sign in to Team Connect.");
     if (request.method === "GET" && pathname === "/api/team") {
-      return sendJson(response, 200, db.team(account));
+      return sendJson(response, 200, await db.team(account));
     }
-    if (request.method === "POST" && pathname === "/api/team/delete") {
+    if (request.method === "POST" && pathname === "/api/team/profile") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current || fields?.accountId !== current.id) {
         throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
       }
-      db.deleteTeam(current, fields.confirmation);
-      pushUpdates();
+      await pushUpdates(await db.updateTeamProfile(current, fields));
+      return sendJson(response, 200, await db.team(current));
+    }
+    if (request.method === "POST" && pathname === "/api/team/delete") {
+      const fields = await jsonBody(request);
+      const current = await db.session(token);
+      if (!current || fields?.accountId !== current.id) {
+        throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
+      }
+      await db.deleteTeam(current, fields.confirmation);
+      await pushUpdates();
       return sendJson(response, 200, {}, { "Set-Cookie": sessionCookie("") });
     }
     if (request.method === "POST" && pathname === "/api/team-members/remove") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current || fields?.accountId !== current.id) {
         throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
       }
-      pushUpdates(await db.removeMember(current, fields.memberId, invitationAuth?.deleteUser));
+      await pushUpdates(await db.removeMember(current, fields.memberId, invitationAuth?.deleteUser));
       return sendJson(response, 200, {});
     }
     if (request.method === "POST" && pathname === "/api/team-invitations") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current || fields?.accountId !== current.id) {
         throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
       }
@@ -226,38 +239,38 @@ function createTeamConnectServer({
         throw new AppError(400, "Send a signup link so your teammate can choose their password through Supabase Auth.");
       }
       const { affected, ...invitation } = await db.invitePerson(current, fields, token);
-      if (affected) pushUpdates(affected);
+      if (affected) await pushUpdates(affected);
       return sendJson(response, 201, invitation);
     }
     if (request.method === "POST" && pathname === "/api/team-invitations/revoke") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current || fields?.accountId !== current.id) {
         throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
       }
-      db.revokeInvitation(current, fields.invitationId);
+      await db.revokeInvitation(current, fields.invitationId);
       return sendJson(response, 200, {});
     }
     if (request.method === "POST" && pathname === "/api/team-invitations/send") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current || fields?.accountId !== current.id) {
         throw new AppError(409, "The signed-in account changed. Reopen Manage Teams and try again.");
       }
-      const invitation = db.invitationForEmail(current, fields.invitationId);
+      const invitation = await db.invitationForEmail(current, fields.invitationId);
       if (!invitation.email_sent_at) {
         if (!sendInvitationEmail) {
           throw new AppError(409, "Direct email isn’t set up yet. Copy the link to share it.");
         }
         throttleLogin(request, "invite:" + current.id);
         await sendInvitationEmail(invitation);
-        db.markInvitationSent(invitation.id, Date.now());
+        await db.markInvitationSent(invitation.id, Date.now());
       }
       return sendJson(response, 200, { message: "Invitation sent by email." });
     }
     if (request.method === "POST" && pathname === "/api/password") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current) throw new AppError(401, "Sign in to Team Connect.");
       if (fields?.email !== undefined && fields.email !== current.email) {
         throw new AppError(409, "The signed-in account changed. Sign in again.");
@@ -276,31 +289,31 @@ function createTeamConnectServer({
         if (!await invitationAuth.changePassword(authentication.access_token, fields.newPassword)) {
           throw new AppError(400, "Supabase Auth didn’t accept the new password.");
         }
-        db.revokeSessions(current.id);
+        await db.revokeSessions(current.id);
       } else {
         const verified = await db.verifyPassword(current.email, fields.oldPassword);
         if (!verified) throw new AppError(403, "The current password is incorrect.", "invalid_credentials");
         await db.setPassword(current.id, fields.newPassword, null, verified.password_hash);
       }
-      pushUpdates();
-      const newToken = db.issueSession(current.id);
+      await pushUpdates();
+      const newToken = await db.issueSession(current.id);
       return sendJson(response, 200, { session: session(current) }, { "Set-Cookie": sessionCookie(newToken) });
     }
     if (request.method === "GET" && pathname === "/api/workspace") {
-      return sendJson(response, 200, db.snapshot(account));
+      return sendJson(response, 200, await db.snapshot(account));
     }
     if (request.method === "POST" && pathname === "/api/direct-message-search") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current) throw new AppError(401, "Sign in to Team Connect.");
-      return sendJson(response, 200, { people: db.searchPeople(current, fields?.query) });
+      return sendJson(response, 200, { people: await db.searchPeople(current, fields?.query) });
     }
     if (request.method === "POST" && pathname === "/api/direct-messages") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current) throw new AppError(401, "Sign in to Team Connect.");
-      const { message, affected } = db.sendDirectMessage(current, fields);
-      if (affected.size) pushUpdates(affected);
+      const { message, affected } = await db.sendDirectMessage(current, fields);
+      if (affected.size) await pushUpdates(affected);
       return sendJson(response, 200, { message });
     }
     if (request.method === "GET" && pathname === "/api/revision") {
@@ -308,17 +321,17 @@ function createTeamConnectServer({
     }
     if (request.method === "POST" && pathname === "/api/changes") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current) throw new AppError(401, "Sign in to Team Connect.");
-      const changed = db.commit(current, fields?.changes);
-      pushUpdates(changed);
+      const changed = await db.commit(current, fields?.changes);
+      await pushUpdates(changed);
       return sendJson(response, 200, {});
     }
     if (request.method === "POST" && pathname === "/api/delete-activity-log") {
       const fields = await jsonBody(request);
-      const current = db.session(token);
+      const current = await db.session(token);
       if (!current) throw new AppError(401, "Sign in to Team Connect.");
-      pushUpdates(db.deleteActivityLog(current, fields?.serverId));
+      await pushUpdates(await db.deleteActivityLog(current, fields?.serverId));
       return sendJson(response, 200, {});
     }
     if (request.method === "GET" && pathname === "/api/live") {
@@ -339,7 +352,7 @@ function createTeamConnectServer({
     throw new AppError(404, "Unknown Team Connect endpoint.");
   }
 
-  const server = createServer(async (request, response) => {
+  async function handle(request, response) {
     response.setHeader("X-Content-Type-Options", "nosniff");
     try {
       const url = new URL(request.url, "http://localhost");
@@ -389,7 +402,7 @@ function createTeamConnectServer({
         return response.end();
       }
       const isAccessPage = ["/request-access/", "/request-access/index.html"].includes(pathname);
-      if (isAccessPage && url.searchParams.has("join") && !db?.hasActiveInvitation(url.searchParams.get("join"))) {
+      if (isAccessPage && url.searchParams.has("join") && !await db?.hasActiveInvitation(url.searchParams.get("join"))) {
         const body = request.method === "HEAD" ? undefined : await readFile(resolve(root, "landing/invitation-not-found.html"));
         response.writeHead(404, {
           "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"
@@ -405,7 +418,7 @@ function createTeamConnectServer({
         let html = renderLanding(template, {
           ...(isAccessPage ? {} : legalPage ? { contact: landing.contact } : landing), privacyDocuments: config.privacyDocuments, status: isAccessPage ? status : null
         });
-        if (pathname === "/" && request.method === "GET") html = renderFeedback(html, feedback.recent(), status);
+        if (pathname === "/" && request.method === "GET") html = renderFeedback(html, await feedback.recent(), status);
         response.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": status ? "no-store" : "no-cache"
@@ -432,16 +445,39 @@ function createTeamConnectServer({
         code: error instanceof AppError ? error.code : undefined
       });
     }
-  });
-  const heartbeat = setInterval(() => {
-    for (const { token, response } of streams) {
-      if (db.session(token)) response.write(": keepalive\n\n");
-      else response.end();
+  }
+
+  return {
+    handle,
+    async heartbeat() {
+      for (const { token, response } of streams) {
+        try {
+          if (await db.session(token)) response.write(": keepalive\n\n");
+          else response.end();
+        } catch {
+          response.end();
+        }
+      }
+    },
+    closeLiveStreams() {
+      for (const { response } of streams) response.end();
+    },
+    async close() {
+      await Promise.all([db?.close(), accessRequests.close(), feedback.close()]);
     }
-  }, 15000);
+  };
+}
+
+function createTeamConnectServer(options) {
+  const app = createTeamConnectHandler(options);
+  const server = createServer(app.handle);
+  const heartbeat = setInterval(() => void app.heartbeat(), 15000);
   heartbeat.unref();
-  server.on("close", () => { clearInterval(heartbeat); db?.close(); accessRequests.close(); feedback.close(); });
-  server.closeLiveStreams = () => { for (const stream of streams) stream.response.end(); };
+  server.on("close", () => {
+    clearInterval(heartbeat);
+    void app.close().catch(error => console.error("Could not close Team Connect storage", error));
+  });
+  server.closeLiveStreams = app.closeLiveStreams;
   return server;
 }
 
@@ -465,4 +501,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { backendConfig, browserConfigSource, supabaseSdkFile, createTeamConnectServer };
+module.exports = { backendConfig, browserConfigSource, supabaseSdkFile, createTeamConnectHandler, createTeamConnectServer };

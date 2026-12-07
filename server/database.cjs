@@ -358,6 +358,15 @@ function openDatabase(filename = databasePath) {
     };
   }
 
+  function updateTeamProfile(account, fields) {
+    const name = typeof fields.name === "string" ? fields.name.trim() : "";
+    const designation = typeof fields.jobTitle === "string" ? fields.jobTitle.trim() : null;
+    requireInput(text(name, 1, 60), "Enter a name of up to 60 characters.");
+    requireInput(text(designation, 0, 80), "Enter a job title of up to 80 characters.");
+    const before = read(workspaceFor(account), "profile", account.id);
+    return commit(account, [{ kind: "profile", id: account.id, before, after: { ...before, name, designation } }]);
+  }
+
   async function invitePerson(account, fields, token) {
     allow(account.role === "Workspace Admin", "Workspace administrator access required.");
     const workspace = workspaceFor(account);
@@ -732,6 +741,7 @@ function openDatabase(filename = databasePath) {
 
   return {
     close: () => db.close(), snapshot, searchPeople, sendDirectMessage, commit, deleteActivityLog, importRecords, verifyPassword, setPassword, issueSession, signUp, team, invitePerson,
+    updateTeamProfile,
     invitationForEmail,
     revokeInvitation,
     deleteTeam,
@@ -741,6 +751,10 @@ function openDatabase(filename = databasePath) {
     checkInvitation: (id, email) => { matchingInvitation(id, typeof email === "string" ? email.trim().toLowerCase() : ""); },
     markInvitationSent: (id, time) => markInvitationSent.run(time, id),
     authUserForEmail: email => findEmail.get(email)?.auth_user_id,
+    canUseLegacyAuth(email) {
+      const account = findEmail.get(email);
+      return !account || (account.workspace_id === legacyWorkspace && !account.auth_user_id);
+    },
     accountForAuthUser: id => findAuthUser.get(id),
     revokeSessions: id => revokeAccountSessions.run(id),
     session: token => token && getSession.get(hash(token), Date.now()),

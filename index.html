@@ -12,20 +12,34 @@
   </head>
   <body>
     <main id="demo-sign-in" class="demo-sign-in" aria-labelledby="demo-sign-in-title">
-      <form id="demo-sign-in-form" class="demo-sign-in-panel">
-        <div class="sign-in-brand">
-          <svg class="brand-icon" viewBox="0 0 78 52" width="34" height="23" aria-hidden="true" focusable="false"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg>
-          TeamConnect
-        </div>
-        <h1 id="demo-sign-in-title" tabindex="-1">Workspace sign in</h1>
-        <p id="sign-in-notice" role="status" hidden></p>
-        <label for="demo-account">Email address</label>
-        <input id="demo-account" type="email" name="email" autocomplete="username" placeholder="you@company.com" required />
-        <label for="sign-in-password">Password</label>
-        <input id="sign-in-password" type="password" name="password" autocomplete="current-password" required />
-        <p id="sign-in-error" class="message-error" role="alert"></p>
-        <button id="sign-in-submit" class="button primary" type="submit">Sign in</button>
-      </form>
+      <header class="sign-in-topbar">
+        <a class="sign-in-brand" href="/" aria-label="Team Connect home">
+          <svg viewBox="0 0 78 52" width="34" height="23" aria-hidden="true"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg>
+          Team Connect
+        </a>
+        <a class="sign-in-manage" href="/request-access/">Manage Teams</a>
+      </header>
+      <div class="sign-in-content">
+        <form id="demo-sign-in-form" class="demo-sign-in-panel" method="post">
+          <header>
+            <h1 id="demo-sign-in-title" tabindex="-1">Workspace sign in</h1>
+            <p>Enter your team email and password to continue.</p>
+          </header>
+          <p id="sign-in-notice" role="status" hidden></p>
+          <div class="sign-in-field">
+            <label for="demo-account">Email address</label>
+            <input id="demo-account" type="email" name="email" autocomplete="username" placeholder="you@company.com" required />
+          </div>
+          <div class="sign-in-field">
+            <label for="sign-in-password">Password</label>
+            <input id="sign-in-password" type="password" name="password" autocomplete="current-password" placeholder="Enter your password" required />
+          </div>
+          <p id="sign-in-error" class="message-error" role="alert"></p>
+          <button id="sign-in-submit" class="button primary" type="submit">Sign in</button>
+          <p class="sign-in-help">Need access? Ask your workspace admin for an invitation.</p>
+        </form>
+        <footer class="sign-in-footer"><a href="/privacy/">Privacy Policy</a><a href="/terms/">Terms</a></footer>
+      </div>
     </main>
     <div class="workspace" hidden>
       <nav class="server-bar" aria-label="Project servers">
@@ -33,7 +47,6 @@
           <svg class="brand-icon" viewBox="0 0 78 52" width="34" height="23" aria-hidden="true" focusable="false"><use href="/landing/assets/workspace-brand.svg#teamconnect-monogram"/></svg>
           <strong>TeamConnect</strong>
         </button>
-        <strong id="workspace-title" class="workspace-title"></strong>
         <div id="server-list" class="server-list"></div>
         <button
           id="add-server"
