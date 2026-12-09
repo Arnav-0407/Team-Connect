@@ -140,9 +140,9 @@ function createTeamConnectHandler({
         throw new AppError(400, "Sign in to accept this invitation.");
       }
       const identity = await invitationAuth.user(fields.accessToken);
-      const { affected } = await finishInvitation(fields.invitationId, identity);
+      const { id, affected } = await finishInvitation(fields.invitationId, identity);
       await pushUpdates(affected);
-      return sendJson(response, 200, {});
+      return sendJson(response, 200, await db.invitationConfirmation(id));
     }
     if (request.method === "POST" && pathname === "/api/team-sign-up") {
       if (account) throw new AppError(409, "Sign out before creating another account.");
@@ -397,11 +397,18 @@ function createTeamConnectHandler({
         response.writeHead(308, { Location: "/" + url.search });
         return response.end();
       }
-      if (["/request-access", "/workspace-preview", "/privacy", "/terms"].includes(pathname)) {
+      if (["/request-access", "/workspace-preview", "/invitation-confirmed", "/privacy", "/terms"].includes(pathname)) {
         response.writeHead(308, { Location: pathname + "/" + url.search });
         return response.end();
       }
       const isAccessPage = ["/request-access/", "/request-access/index.html"].includes(pathname);
+      if (pathname === "/invitation-confirmed/") {
+        const body = request.method === "HEAD" ? undefined : await readFile(resolve(root, "landing/invitation-confirmed.html"));
+        response.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"
+        });
+        return response.end(body);
+      }
       if (isAccessPage && url.searchParams.has("join") && !await db?.hasActiveInvitation(url.searchParams.get("join"))) {
         const body = request.method === "HEAD" ? undefined : await readFile(resolve(root, "landing/invitation-not-found.html"));
         response.writeHead(404, {
@@ -426,7 +433,7 @@ function createTeamConnectHandler({
         return response.end(request.method === "HEAD" ? undefined : html);
       }
       const isLandingAsset = pathname === "/landing/assets/workspace-brand.svg"
-        || /^\/landing\/(?:styles\.css|(?:landing|access|theme)\.js)$/.test(pathname);
+        || /^\/landing\/(?:styles\.css|(?:landing|access|theme|invitation-confirmed)\.js)$/.test(pathname);
       const isPreview = ["/workspace-preview/", "/workspace-preview/index.html"].includes(pathname);
       const isSignIn = ["/sign-in", "/sign-in/", "/sign-in/index.html"].includes(pathname);
       const asset = isPreview ? "/landing/workspace-preview/workspace.html" : isSignIn ? "/index.html" : pathname;

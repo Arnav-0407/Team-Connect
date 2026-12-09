@@ -9,16 +9,20 @@ const { DatabaseSync } = require("node:sqlite");
 const vm = require("node:vm");
 const { createTeamConnectServer } = require("../server/index.cjs");
 
-test("the password form and email confirmation both lead to Workspace sign in", async () => {
+test("successful invitation confirmation shows workspace details before sign-in", async () => {
   const invitationId = "aa7cf432-b857-4f03-a363-318ab9639542";
   const site = "https://example.test";
   const access = readFileSync("landing/access.js", "utf8");
+  const confirmationScript = readFileSync("landing/invitation-confirmed.js", "utf8");
+  const confirmation = { email: "new@example.test", ownerName: "Team Owner", workspaceName: "Example Team" };
   for (const scenario of ["pending", "existing", "confirmed", "immediate"]) {
     const callback = scenario === "confirmed";
     const location = new URL(`${site}/request-access/${callback ? "#access_token=test" : `?join=${invitationId}`}`);
     const routes = [];
     const redirects = [];
     const elements = new Map();
+    const values = new Map();
+    const sessionStorage = { setItem: (key, value) => values.set(key, value), getItem: key => values.get(key) };
     function querySelector(selector) {
       if (!elements.has(selector)) elements.set(selector, {
         value: "", querySelector, closest: querySelector, setAttribute() {},
@@ -29,13 +33,13 @@ test("the password form and email confirmation both lead to Workspace sign in", 
     location.replace = url => redirects.push(new URL(url));
     const session = { access_token: "test", user: { user_metadata: { team_connect_invitation: invitationId } } };
     vm.runInNewContext(access, {
-      URL, URLSearchParams, location,
+      URL, URLSearchParams, location, sessionStorage,
       document: { querySelector, addEventListener() {}, createElement: () => ({}), head: { append: element => element.onload() } },
       teamConnectConfig: { backend: "sqlite", invitationAuth: { url: "https://example.supabase.co", publishableKey: "test" } },
       fetch: async (path, options) => {
         routes.push(path);
         assert.equal(JSON.parse(options.body).invitationId, invitationId);
-        return Response.json({});
+        return Response.json(path.endsWith("-accept") ? confirmation : {});
       },
       supabase: { createClient: () => ({ auth: {
         async signUp({ email, password, options }) {
@@ -58,10 +62,18 @@ test("the password form and email confirmation both lead to Workspace sign in", 
       ...(callback || scenario === "immediate" ? ["/api/team-invitation-accept"] : [])
     ]);
     assert.equal(redirects.length, 1);
-    assert.equal(redirects[0].pathname, "/sign-in/");
-    const status = { pending: "confirm-email", existing: "existing", confirmed: "ready", immediate: "ready" }[scenario];
-    assert.equal(redirects[0].searchParams.get("invite"), status);
-    assert.equal(redirects[0].searchParams.get("join"), status === "ready" ? null : invitationId);
+    if (callback || scenario === "immediate") {
+      assert.equal(redirects[0].href, `${site}/invitation-confirmed/`);
+      vm.runInNewContext(confirmationScript, { sessionStorage, document: { querySelector } });
+      assert.match(querySelector("#confirmation-title").textContent, /confirmed/);
+      assert.equal(querySelector("#confirmation-details").textContent,
+        "Use new@example.test and the password you set to sign in to Example Team, the workspace created by Team Owner.");
+    } else {
+      assert.equal(redirects[0].pathname, "/sign-in/");
+      assert.equal(redirects[0].searchParams.get("invite"), scenario === "pending" ? "confirm-email" : "existing");
+      assert.equal(redirects[0].searchParams.get("join"), invitationId);
+      assert.equal(values.size, 0);
+    }
   }
 });
 
@@ -101,6 +113,11 @@ test("the landing page and access requests work independently of workspace authe
   });
 
   assert.match(await (await request("/sign-in/")).text(), /Workspace sign in/);
+  const confirmationPage = await request("/invitation-confirmed/");
+  assert.equal(confirmationPage.status, 200);
+  assert.equal(confirmationPage.headers.get("cache-control"), "no-store");
+  assert.match(await confirmationPage.text(), /href="\/sign-in\/">Continue to sign-in<\/a>/);
+  assert.equal((await request("/landing/invitation-confirmed.js")).status, 200);
   assert.equal((await request("/landing/", { redirect: "manual" })).headers.get("location"), "/");
   const landing = await (await request("/")).text();
   assert.match(landing, /Give every project <em>a home\.<\/em>/);

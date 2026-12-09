@@ -525,6 +525,7 @@ test("SQLite emails scoped invitations and links confirmed Supabase accounts wit
     cookie: other.cookie, body: { invitationId, accessToken: "verified" }
   });
   assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), { email: identity.email, ownerName: "first-owner", workspaceName: "First Company" });
   assert.equal(accepted.headers.get("set-cookie"), null);
   assert.equal((await (await call("/api/session", { cookie: other.cookie })).json()).session.user.id, other.accountId);
   const login = await call("/api/sign-in", { body: credentials });

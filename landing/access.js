@@ -126,8 +126,13 @@ function openSignIn(status, invitationId) {
 }
 
 async function acceptInvitation(session, id) {
-  await request("team-invitation-accept", { accessToken: session.access_token, invitationId: id });
-  openSignIn("ready");
+  const confirmation = await request("team-invitation-accept", { accessToken: session.access_token, invitationId: id });
+  try {
+    sessionStorage.setItem("team-connect.invitation-confirmation", JSON.stringify(confirmation));
+  } catch {
+    // The confirmation page can still link to sign-in if browser storage is unavailable.
+  }
+  location.replace(new URL("/invitation-confirmed/", location.origin).href);
 }
 
 async function signUpForInvitation(credentials) {

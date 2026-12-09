@@ -358,6 +358,14 @@ function openDatabase(filename = databasePath) {
     };
   }
 
+  function invitationConfirmation(accountId) {
+    const account = findAccount.get(accountId);
+    const workspace = findWorkspace.get(account.workspace_id);
+    const owner = workspace.owner_id ? findAccount.get(workspace.owner_id) : null;
+    const ownerName = owner && (read(account.workspace_id, "profile", owner.id)?.name || owner.name);
+    return { email: account.email, ownerName, workspaceName: workspace.name };
+  }
+
   function updateTeamProfile(account, fields) {
     const name = typeof fields.name === "string" ? fields.name.trim() : "";
     const designation = typeof fields.jobTitle === "string" ? fields.jobTitle.trim() : null;
@@ -742,7 +750,7 @@ function openDatabase(filename = databasePath) {
   return {
     close: () => db.close(), snapshot, searchPeople, sendDirectMessage, commit, deleteActivityLog, importRecords, verifyPassword, setPassword, issueSession, signUp, team, invitePerson,
     updateTeamProfile,
-    invitationForEmail,
+    invitationForEmail, invitationConfirmation,
     revokeInvitation,
     deleteTeam,
     removeMember,

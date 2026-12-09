@@ -327,14 +327,14 @@ button { cursor: pointer; }
 .team-members small { display: block; color: var(--muted); }
 .team-role { padding: .2rem .5rem; border-radius: .35rem; background: var(--accent-soft); color: var(--accent-text); font-size: .8rem; font-weight: 700; }
 #team-pending { margin-top: 1.25rem; }
-.team-invitation-row-actions, .invitation-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.team-invitation-row-actions, .invitation-error-actions, .invitation-result-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .team-revoke-button:is(:hover, :focus-visible) { background: #a2283d; border-color: #a2283d; color: #fff; }
 .team-remove-button:is(:hover, :focus-visible):enabled { background: #a2283d; border-color: #dc5366; color: #fff; box-shadow: 0 0 .8rem #e6456070; }
 .team-member-status { margin-top: .75rem; color: var(--muted); }
-.invitation-error-page { max-width: 42rem; align-self: center; }
-.invitation-error-page h1 { font-size: clamp(2.1rem, 6vw, 3.7rem); margin-block: .75rem; }
-.invitation-error-page > p:not(.eyebrow) { color: var(--muted); max-width: 48ch; }
-.invitation-error-actions { margin-top: 1.25rem; }
+.invitation-error-page, .invitation-result-page { max-width: 42rem; align-self: center; }
+:is(.invitation-error-page, .invitation-result-page) h1 { font-size: clamp(2.1rem, 6vw, 3.7rem); margin-block: .75rem; }
+:is(.invitation-error-page, .invitation-result-page) > p:not(.eyebrow) { color: var(--muted); max-width: 48ch; overflow-wrap: anywhere; }
+.invitation-error-actions, .invitation-result-actions { margin-top: 1.25rem; }
 .team-invitation-dialog { width: min(calc(100% - 2rem), 29rem); max-height: calc(100% - 2rem); }
 .team-invitation-dialog::backdrop { background: #0a1329b3; }
 .team-invitation-dialog form { display: grid; gap: .65rem; }
