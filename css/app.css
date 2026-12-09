@@ -194,8 +194,6 @@ button:disabled {
 }
 #sign-in-notice { background: var(--selected-background); }
 .demo-sign-in-panel .message-error { background: var(--danger-tint); }
-.sign-in-footer { align-self: end; display: flex; gap: 22px; margin-top: 32px; }
-.sign-in-footer a { color: var(--muted); text-underline-offset: 4px; }
 .server-bar {
   grid-column: 1 / -1;
   display: flex;
