@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
+const { openDatabase } = require("../server/database.cjs");
 const sources = ["js/data/cloudWorkspace.js", "js/adminSettings.js", "js/app.js"]
   .map(file => readFileSync(file, "utf8"));
 const workspaceKey = "teamconnect.workspace.v1";
@@ -346,6 +347,43 @@ function fakeBackend(directMessages = []) {
 }
 
 const pendingUi = () => new Promise(resolve => setImmediate(resolve));
+
+test("a registered workspace owner can create a server and use its channels after signing back in", async t => {
+  const db = openDatabase(":memory:");
+  t.after(() => db.close());
+  const email = "owner@example.test";
+  const password = "test-owner-password";
+  const { id: ownerId } = await db.signUp({ email, password, companyName: "New Workspace" });
+  assert.notEqual(ownerId, adminId);
+  let owner;
+  const sdk = {
+    async signIn(address, secret) {
+      owner = await db.verifyPassword(address, secret);
+      return { session: { user: { id: owner.id } } };
+    },
+    onAuthChange() {},
+    snapshot: async () => db.snapshot(owner),
+    revision: async () => db.snapshot(owner).revision,
+    commit: async changes => db.commit(owner, changes),
+    subscribe() { return () => {}; }
+  };
+  const app = boot({ sdk });
+  await app.signIn(email, password);
+  await app.create("server", "Project Team");
+  assert.equal(app.elements["#create-dialog"].open, false);
+  const server = app.state().servers[0];
+  assert.deepEqual(server.memberIds, [ownerId]);
+  await app.create("channel", "general");
+  await app.send("Welcome to Project Team.");
+
+  const reopened = boot({ sdk });
+  await reopened.signIn(email, password);
+  const [persisted] = reopened.state().servers;
+  assert.equal(persisted.id, server.id);
+  assert.equal(persisted.name, "Project Team");
+  assert.equal(persisted.channels[0].name, "general");
+  assert.equal(persisted.channels[0].messages[0].text, "Welcome to Project Team.");
+});
 
 test("a new page requires a password even if the backend reports an existing session", async () => {
   const sdk = fakeBackend().sdk(adminId);

@@ -1,5 +1,6 @@
 const STORAGE_KEY = "teamconnect.workspace.v1";
 const MAX_MESSAGE_LENGTH = 2000;
+const MAX_SERVER_NAME_LENGTH = 100;
 const cloudConfig = globalThis.teamConnectConfig;
 const supabaseEnabled = cloudConfig?.backend === "supabase";
 const cloudEnabled = supabaseEnabled || cloudConfig?.backend === "sqlite";
@@ -130,7 +131,7 @@ function makeServer(name) {
   return {
     id: id(),
     name,
-    memberIds: [ADMIN_ID],
+    memberIds: [currentUser.id],
     createdBy: currentUser.name,
     createdAt: new Date().toISOString(),
     channels: [],
@@ -193,6 +194,8 @@ function validateState(value) {
   if (!value || !validAdminData(value) || value.version !== 1 || !Array.isArray(value.servers)) return false;
   if (value.directMessages !== undefined && (!Array.isArray(value.directMessages) || !value.directMessages.every(validDirectMessage))) return false;
   const ids = new Set();
+  const accounts = cloudEnabled ? cloudAccounts : demoUsers;
+  const requiredMemberId = cloudEnabled ? currentUser?.id : ADMIN_ID;
   const unique = (value) => {
     if (typeof value !== "string" || !value || ids.has(value)) return false;
     ids.add(value);
@@ -200,13 +203,13 @@ function validateState(value) {
   };
   return value.servers.every((server) => server && unique(server.id) &&
     typeof server.name === "string" && server.name.trim() && Array.isArray(server.channels) &&
-    (server.memberIds === undefined || (Array.isArray(server.memberIds) && server.memberIds.includes(ADMIN_ID) &&
-      server.memberIds.every(id => Object.hasOwn(cloudEnabled ? cloudAccounts : demoUsers, id)) && new Set(server.memberIds).size === server.memberIds.length)) &&
+    (server.memberIds === undefined || (Array.isArray(server.memberIds) && server.memberIds.includes(requiredMemberId) &&
+      server.memberIds.every(id => Object.hasOwn(accounts, id)) && new Set(server.memberIds).size === server.memberIds.length)) &&
     server.channels.every((channel) => channel && unique(channel.id) && typeof channel.name === "string" && channel.name.trim() &&
       (channel.archived === undefined || typeof channel.archived === "boolean") &&
       (channel.deniedMemberIds === undefined || (Array.isArray(channel.deniedMemberIds) &&
         new Set(channel.deniedMemberIds).size === channel.deniedMemberIds.length &&
-        channel.deniedMemberIds.every(id => (cloudEnabled ? cloudAccounts : demoUsers)[id]?.role === "Employee"))) &&
+        channel.deniedMemberIds.every(id => accounts[id]?.role === "Employee"))) &&
       (channel.drafts === undefined || (channel.drafts && typeof channel.drafts === "object" &&
         !Array.isArray(channel.drafts) && Object.values(channel.drafts).every(text => typeof text === "string"))) &&
       typeof channel.draft === "string" && validMessages(channel.messages)) &&
@@ -1436,8 +1439,7 @@ function openCreate(mode, serverId = activeServer()?.id) {
   $("#entity-label").textContent = isServer ? "Server name" : "Channel name";
   const nameInput = $("#entity-name");
   nameInput.placeholder = "";
-  if (isServer) nameInput.removeAttribute("maxlength");
-  else nameInput.maxLength = 60;
+  nameInput.maxLength = isServer ? MAX_SERVER_NAME_LENGTH : 60;
   $("#dialog-hint").textContent = "";
   $("#create-submit").textContent = `Create ${mode}`;
   $("#dialog-error").textContent = "";
@@ -1637,6 +1639,10 @@ $("#create-form").addEventListener("submit", async (event) => {
   if (isChannel) name = name.toLowerCase().replace(/\s+/g, "-");
   if (!name || (isChannel && (name.length > 60 || !/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u.test(name)))) {
     $("#dialog-error").textContent = isChannel ? "Enter a channel name using letters, numbers, and single hyphens." : "Enter a server name.";
+    return;
+  }
+  if (!isChannel && name.length > MAX_SERVER_NAME_LENGTH) {
+    $("#dialog-error").textContent = `Use ${MAX_SERVER_NAME_LENGTH} characters or fewer for the server name.`;
     return;
   }
   const serverId = createServerId;
@@ -1880,7 +1886,7 @@ function memberRow(id, server = null) {
   }
   identity.append(name, node("small", "", details.join(" · ")));
   row.append(identity);
-  if (server && isAdmin() && id !== ADMIN_ID) {
+  if (server && isAdmin() && id !== currentUser.id && id !== ADMIN_ID) {
     const remove = node("button", "button secondary member-remove", "Remove");
     remove.type = "button";
     remove.setAttribute("aria-label", "Remove " + member.name + " from " + server.name);
