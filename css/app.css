@@ -808,6 +808,20 @@ dialog input {
   gap: 10px;
   margin-top: 25px;
 }
+#create-dialog .dialog-heading h2 {
+  margin: 0;
+}
+#cancel-dialog:is(:hover, :focus-visible) {
+  background: var(--danger-tint);
+  border-color: var(--danger);
+  color: var(--danger-hover);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+#create-submit:enabled:is(:hover, :focus-visible) {
+  background: #fff;
+  border-color: #fff;
+  color: #18243a;
+}
 @media (max-width: 767px) {
   .workspace {
     --server-bar-height: 72px;
