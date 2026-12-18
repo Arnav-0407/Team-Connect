@@ -296,12 +296,6 @@ button:disabled {
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
-.eyebrow {
-  font-size: 0.625rem;
-  font-weight: 750;
-  letter-spacing: 1.3px;
-  color: var(--muted);
-}
 .sidebar-navigation {
   flex: 1;
   min-height: 0;
@@ -797,8 +791,8 @@ dialog input {
   padding: 12px;
   color: var(--ink);
 }
-#dialog-hint {
-  font-size: 0.6875rem;
+#close-dialog {
+  margin-inline-start: auto;
 }
 .dialog-actions {
   display: flex;

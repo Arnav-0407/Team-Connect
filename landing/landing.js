@@ -86,14 +86,6 @@ function updateBackToTop() { backToTop.hidden = scrollY < 400; }
 window.addEventListener("scroll", updateBackToTop, { passive: true });
 updateBackToTop();
 
-// Connect a consent-aware provider to this queue. Events carry no contact details.
-window.dataLayer = window.dataLayer || [];
-for (const link of document.querySelectorAll("[data-source]")) {
-  link.addEventListener("click", () => {
-    window.dataLayer.push({ event: "access_cta_clicked", source: link.dataset.source });
-  });
-}
-
 const feedbackMenu = document.querySelector(".feedback-menu");
 const feedbackSummary = feedbackMenu.querySelector("summary");
 const feedbackDialog = document.querySelector("#feedback-dialog");

@@ -125,7 +125,7 @@ test("the landing page and access requests work independently of workspace authe
   assert.match(landing, /href="#feedback">Feedbacks<\/a>/);
   assert.match(landing, /id="open-feedback">Add Feedback<\/button>/);
   const header = landing.match(/<header[\s\S]+?<\/header>/)[0];
-  assert.match(header, /href="\/request-access\/" data-source="navigation">Manage Teams<\/a>/);
+  assert.match(header, /href="\/request-access\/">Manage Teams<\/a>/);
   assert.match(header, /href="\/sign-in\/">Login<\/a>/);
   const main = landing.match(/<main[\s\S]+?<\/main>/)[0];
   assert.match(main, /<h2 id="faq-title">FAQ<\/h2>/);
@@ -134,7 +134,7 @@ test("the landing page and access requests work independently of workspace authe
   assert.doesNotMatch(main, /class="feedback-stars"|<form/);
   assert.match(main, /Arnav Shaw[\s\S]+Parth Singhal[\s\S]+<figcaption>Workspace Area · Team Connect<\/figcaption>/);
   assert.doesNotMatch(main, /href="\/request-access\/"|id="showcase"|id="pricing"|id="access"/);
-  assert.match(await (await request("/workspace-preview/")).text(), /<body><\/body>/);
+  assert.equal((await request("/workspace-preview/")).status, 404);
   const access = await (await request("/request-access/")).text();
   assert.match(access, /<form class="access-form" id="team-account-form" method="post">/);
   assert.match(access, /Create New Workspace For Your Company/);

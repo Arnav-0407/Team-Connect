@@ -1435,12 +1435,9 @@ function openCreate(mode, serverId = activeServer()?.id) {
   const isServer = mode === "server";
   $("#create-form").reset();
   $("#dialog-title").textContent = isServer ? "Create a server" : "Create a channel";
-  $("#dialog-description").textContent = "";
   $("#entity-label").textContent = isServer ? "Server name" : "Channel name";
   const nameInput = $("#entity-name");
-  nameInput.placeholder = "";
   nameInput.maxLength = isServer ? MAX_SERVER_NAME_LENGTH : 60;
-  $("#dialog-hint").textContent = "";
   $("#create-submit").textContent = `Create ${mode}`;
   $("#dialog-error").textContent = "";
   dialog.showModal();

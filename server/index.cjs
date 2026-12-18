@@ -68,15 +68,15 @@ function createTeamConnectHandler({
   invitationMail = {}, supabaseSecretKey, fetchProvider = fetch,
   accessFilename = resolve(root, ".data/access-requests.sqlite"),
   feedbackFilename = resolve(root, ".data/feedback.sqlite"),
-  storage, serverless = false, rateLimits, clientAddress = request => request.socket.remoteAddress
+  skipWorkspace = false, serverless = false, rateLimits, clientAddress = request => request.socket.remoteAddress
 } = {}) {
-  const db = config.backend === "sqlite" ? (storage ? storage.workspace : openDatabase(filename)) : null;
+  const db = !skipWorkspace && config.backend === "sqlite" ? openDatabase(filename) : null;
   const invitationAuth = createInvitationAuth(config.invitationAuth, fetchProvider, supabaseSecretKey);
   const siteUrl = landing.url || origin;
   const sendInvitationEmail = invitationAuth && createInvitationMailer({ ...invitationMail, siteUrl }, fetchProvider);
   const publicConfig = { ...config, ...(serverless && { liveUpdates: "poll" }), ...(siteUrl?.startsWith("https://") && { invitationSiteUrl: siteUrl }) };
-  const accessRequests = storage?.accessRequests ?? createAccessRequests(accessFilename, rateLimits?.access, clientAddress);
-  const feedback = storage?.feedback ?? createFeedback(feedbackFilename, rateLimits?.feedback, clientAddress);
+  const accessRequests = createAccessRequests(accessFilename, rateLimits?.access, clientAddress);
+  const feedback = createFeedback(feedbackFilename, rateLimits?.feedback, clientAddress);
   const secure = origin?.startsWith("https://");
   const streams = new Set();
   const attempts = rateLimits?.login ?? new Map();
@@ -397,7 +397,7 @@ function createTeamConnectHandler({
         response.writeHead(308, { Location: "/" + url.search });
         return response.end();
       }
-      if (["/request-access", "/workspace-preview", "/invitation-confirmed", "/privacy", "/terms"].includes(pathname)) {
+      if (["/request-access", "/invitation-confirmed", "/privacy", "/terms"].includes(pathname)) {
         response.writeHead(308, { Location: pathname + "/" + url.search });
         return response.end();
       }
@@ -434,10 +434,9 @@ function createTeamConnectHandler({
       }
       const isLandingAsset = pathname === "/landing/assets/workspace-brand.svg"
         || /^\/landing\/(?:styles\.css|(?:landing|access|theme|invitation-confirmed)\.js)$/.test(pathname);
-      const isPreview = ["/workspace-preview/", "/workspace-preview/index.html"].includes(pathname);
       const isSignIn = ["/sign-in", "/sign-in/", "/sign-in/index.html"].includes(pathname);
-      const asset = isPreview ? "/landing/workspace-preview/workspace.html" : isSignIn ? "/index.html" : pathname;
-      if (!isLandingAsset && !isPreview && asset !== "/index.html" && !/^\/(?:js\/(?:[\w-]+\/)*[\w-]+\.js|css\/[\w-]+\.css)$/.test(asset)) {
+      const asset = isSignIn ? "/index.html" : pathname;
+      if (!isLandingAsset && asset !== "/index.html" && !/^\/(?:js\/(?:[\w-]+\/)*[\w-]+\.js|css\/[\w-]+\.css)$/.test(asset)) {
         throw new AppError(404, "Page not found.");
       }
       const body = await readFile(root + asset);

@@ -28,8 +28,9 @@ function createVercelApp(app, env = process.env, connect = createPostgresPool) {
   app.use(async (request, response) => {
     try {
       const path = request.path;
-      const writable = request.method === "POST" && path.startsWith("/api/");
-      const needsStorage = writable || path.startsWith("/api/") ||
+      const isApi = path.startsWith("/api/");
+      const writable = request.method === "POST" && isApi;
+      const needsStorage = isApi ||
         (path === "/" && request.method === "GET") ||
         (["/request-access/", "/request-access/index.html"].includes(path) && request.query.join !== undefined);
       const origin = `https://${request.headers.host}`;
@@ -45,7 +46,7 @@ function createVercelApp(app, env = process.env, connect = createPostgresPool) {
       };
 
       if (!needsStorage) {
-        const handler = createTeamConnectHandler({ ...options, storage: { workspace: null } });
+        const handler = createTeamConnectHandler({ ...options, skipWorkspace: true });
         return await handler.handle(request, response);
       }
       if (path === "/api/live") return response.status(404).json({ message: "Use /api/revision for live updates." });

@@ -36,9 +36,6 @@ try {
       <a class="text-link" href="${host}/request-access/">Open Manage Teams</a>
     </main>`);
   writeFileSync(join(access, "index.html"), previewAccess);
-  const preview = join(output, "workspace-preview");
-  mkdirSync(preview, { recursive: true });
-  copyFileSync(join(project, "landing", "workspace-preview", "workspace.html"), join(preview, "index.html"));
   for (const page of ["privacy", "terms"]) {
     const directory = join(output, page);
     mkdirSync(directory, { recursive: true });
